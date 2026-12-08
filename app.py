@@ -5,6 +5,8 @@ app.py —— にじたま 工具箱（PySide6 深色卡片式界面）
 左侧导航：启动游戏 / 刷本 / 设置 / 日志
 详细功能说明见同目录的「功能说明.txt」
 """
+import hashlib
+import json
 import os
 import shutil
 import socket
@@ -2115,6 +2117,72 @@ class MainWindow(QMainWindow):
             return
         QTimer.singleShot(500, self._poll_launch)
 
+    # ---------- 刷本进度（中途停掉也能接着刷） ----------
+    def _plan_sig(self) -> str:
+        """计划指纹：入口 + 话 + 关卡×次数 + 顺序模式，任一变了就不算同一次"""
+        ch = self.cfg.get("chapter") or {}
+        payload = {
+            "entry": self.cfg.get("entry"),
+            "chapter": [ch.get("title", ""), ch.get("sub", "")],
+            "stages": [[s.get("title", ""), s.get("sub", ""),
+                        int(s.get("times", 1) or 1)]
+                       for s in (self.cfg.get("stages") or [])],
+            "order": self._order_mode(),
+        }
+        raw = json.dumps(payload, ensure_ascii=False, sort_keys=True)
+        return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
+
+    def _save_progress(self, done: int, target: int, why=None):
+        rp = self.cfg.get("run_progress") or {}
+        if why is None:
+            why = rp.get("why", "")
+        self.cfg["run_progress"] = {
+            "sig": getattr(self, "_run_sig", "") or rp.get("sig", ""),
+            "done": int(done),
+            "target": int(target),
+            "saved_at": time.strftime("%Y-%m-%d %H:%M"),
+            "why": str(why)[:60],
+        }
+        config.save(self.cfg)
+
+    def _ask_resume(self, target: int) -> int:
+        """有上次没跑完的进度就问一句，返回从第几场开始（0 = 从头）"""
+        self._run_sig = self._plan_sig()
+        rp = self.cfg.get("run_progress") or {}
+        done = rp.get("done")
+        if isinstance(done, int) and target and done >= target:
+            # 上次其实已经跑满了（比如跑完没点过开始），旧记录直接扔掉
+            self.append_log(">>> 上次已经跑满 %d/%d，清掉旧记录" % (done, target))
+            self.cfg["run_progress"] = {}
+            config.save(self.cfg)
+            return 0
+        if not isinstance(done, int) or not (0 < done < target):
+            return 0
+        if rp.get("sig") != self._run_sig:
+            self.append_log(">>> 计划变了，忽略上次进度 %s/%s" % (done, rp.get("target")))
+            self.cfg["run_progress"] = {}
+            config.save(self.cfg)
+            return 0
+
+        why = rp.get("why") or "未知原因"
+        self.append_log(">>> 上次刷到 %d/%d（停在：%s，%s）"
+                        % (done, target, why, rp.get("saved_at", "")))
+        go = DarkMsg.confirm(
+            self, "接着上次的进度？",
+            "上次刷到 %d/%d，停在「%s」。\n\n"
+            "· 「继续」：从第 %d 场接着刷\n"
+            "· 「从头开始」：清掉旧进度重新数\n\n"
+            "如果是负伤停的，先去游戏里把伤治好，不然一开始又会被拦下。"
+            % (done, target, why, done + 1),
+            ok_text="继续", cancel_text="从头开始")
+        if go:
+            self.append_log(">>> 选择继续：从第 %d 场接着刷" % (done + 1))
+            return done
+        self.append_log(">>> 选择从头开始：已清空 %d/%d 的进度" % (done, target))
+        self.cfg["run_progress"] = {}
+        config.save(self.cfg)
+        return 0
+
     def on_start(self):
         from worker import BotWorker
 
@@ -2138,11 +2206,12 @@ class MainWindow(QMainWindow):
             return
 
         target = self.cfg["runs"] or 1
+        start_done = self._ask_resume(target)
         self.progress.setMaximum(max(target, 1))
-        self.progress.setValue(0)
+        self.progress.setValue(start_done)
         self.lbl_state.setText("启动中…")
 
-        self.worker = BotWorker(self.cfg, self)
+        self.worker = BotWorker(self.cfg, self, start_done=start_done)
         self.worker.sig_log.connect(self.append_log)
         self.worker.sig_status.connect(
             lambda s: (self.lbl_state.setText(s), self.statusBar().showMessage(s)))
@@ -2161,6 +2230,8 @@ class MainWindow(QMainWindow):
     def _on_progress(self, cur, total):
         self.progress.setMaximum(max(total, 1))
         self.progress.setValue(cur)
+        if cur > 0:
+            self._save_progress(cur, total)
 
     def _on_done(self, summary, done):
         self.lbl_state.setText(summary)
@@ -2171,6 +2242,17 @@ class MainWindow(QMainWindow):
         self.btn_stop.setEnabled(False)
         self.progress.setValue(done)
         self._refresh_conn()
+
+        target = self.cfg.get("runs") or 1
+        if done >= target:
+            if self.cfg.get("run_progress"):
+                self.cfg["run_progress"] = {}
+                config.save(self.cfg)
+                self.append_log(">>> 已跑满 %d 场，进度记录已清空" % target)
+        else:
+            self._save_progress(done, target, why=summary)
+            self.append_log(">>> 已记下进度 %d/%d（%s），下次点「开始刷本」可以接着刷"
+                            % (done, target, summary))
 
     def on_pause(self):
         """暂停/继续：暂停不会打断正在打的那一场，只在两轮之间生效"""

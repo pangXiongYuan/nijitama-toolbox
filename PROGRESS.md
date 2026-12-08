@@ -1,7 +1,7 @@
 # にじたま 工具箱 —— 项目交接文档
 
 > 给「重新开始一个会话的 AI」看。
-> 最后更新：2026-12-04，版本 **1.8.15**
+> 最后更新：2026-12-08，版本 **1.8.17**
 > 新会话请先读完这份 + `CHANGELOG.md`，就能直接接手。
 
 ---
@@ -60,7 +60,7 @@ nijitama-farm/
 
 ---
 
-## 三、当前功能（v1.8.15）
+## 三、当前功能（v1.8.17）
 
 | 模块 | 说明 |
 |---|---|
@@ -205,6 +205,10 @@ Cocos 的逻辑全挂在 rAF 上，于是一起冻住。
   **两个方块直接对调**（`sel[src], sel[tgt] = sel[tgt], sel[src]`），不是把后面整串挪一格；
   **不要**用 Qt 的拖放框架（InternalMove 会在拖完再删一次源行，第 1.8.2 版就栽在这上面）
 - 勾选逻辑：勾上追加到末尾，取消摘掉，已有 `times` 保留
+- 进度落盘：`run_progress = {sig, done, target, saved_at, why}` 写在 config 里；
+  `sig` 是「入口 + 话 + 关卡×次数 + 顺序模式」的 sha1 前 16 位，计划一变就对不上。
+  `_ask_resume()` 在 on_start 里问「继续 / 从头」，`BotWorker(start_done=N)` 从第 N 场接着跑；
+  跑满 / 选从头 / 指纹不符三种情况都会清记录（日志各有一行）
 - 摊平在 `worker.py`：`plan = [关卡 × times …]`，然后 `plan[done % len(plan)]`；
   `runs` 由计划自动求和（1.8.1 起没有手填的刷本次数），跑完一遍就停
 - `CheckList.mousePressEvent` 故意不调父类，一次解决三件事：不触发「选中」→ 不自动滚动、
@@ -245,6 +249,7 @@ Cocos 的逻辑全挂在 rAF 上，于是一起冻住。
 | 23 | 日志框右键菜单是白底 | QMenu 是独立弹窗，样式表里没写规则就是系统默认色；而且它的 parent 可能是空的，只挂窗口样式管不到。要给 `QMenu` 写规则 + `QApplication.setStyleSheet(QSS)` |
 | 24 | 曜日任務的列表和勾选跨天不清 | `_maybe_remind_weekday` 只弹窗、从没清过；`weekday.day` 写进去没人比对。曜日按天轮换，旧关卡点不到 → 一直撞「点不动」。跨天时清 `stages`/`selected`、`day` 置空 |
 | 25 | 勾第 2 关后计划区只显示左边一半 | `QScrollArea` 不因内部重建重算 `sizeHint`，宽度停在 228；`widgetResizable` 把两块压成 105。`_fill_plan` 里按第一排方块自己算宽度设 `setMinimumWidth`（**不能读 `chip_lay.sizeHint()`，addWidget 后还没重算**） |
+| 28 | 进不去选关，一直「未进入战场列表」 | `back_to_entry_menu` 拿 `stageState().type` 当层数，游戏会记住上次的层（type=2），重开出陣时界面其实已在入口菜单。按 type 判断 → 多按一次 backBtn → 整个 StageSelect 被关掉 → 判失败。改成看界面：topBtns 亮着 + 没卡片 |
 | 27 | 没人受伤也报负伤、直接停手 | 1.8.14 的词表里放了裸的「負傷/受伤」，又扫整个场景，撞上「承受伤害」「「负伤」时会加快CP」这类说明文案。只认带后缀的「負傷中/受伤中」，外加「整っていません」这类整句 |
 | 26 | 角色负伤时反复重载游戏 | 弹窗「出陣の条件が整っていません / 安房(負傷中)」不匹配 `shortage_text()` 的词表（`整っていません` 是「いません」）；`start_battle` 干等 6 次 → 判卡死 → 重载。1.8.13 加 `blocked_text()` 认这句话，返回 `"wounded"` 让上层停手 |
 
@@ -382,7 +387,7 @@ Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" |
 
 ## 十二、交接状态（2026-11-17）
 
-**当前**：版本 **1.8.15**（源码已改，**未打包、未提交**；线上最新 Release 是 v1.8.14）。
+**当前**：版本 **1.8.17**（源码已改，**未打包、未提交**；线上最新 Release 是 v1.8.15）。
 `dist/nijitama-toolbox-v1.8.14-{full,update}.zip` 就是这次传上去的那两个包。
 
 ⚠ **本地仓库和远端分叉了**：这台机器上 `git` 连 `github.com` 被 DNS 污染
@@ -395,7 +400,7 @@ Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" |
 - `uploads.github.com` → **只有** `20.205.243.161` 能传，`140.82.113.6` 会返回 `404 Not Found`
 - token 在凭据管理器「GitHub - https://api.github.com/pangXiongYuan」，blob 是 **UTF-8**，40 字符（`gho_` 开头）
 
-**这轮改了什么（1.6.5 → 1.8.15）**
+**这轮改了什么（1.6.5 → 1.8.17）**
 
 - 1.6.5：输入卡死自救（`release_mouse` / `frame_alive` / 点不动就重载一次）
 - 1.7.0：副本改成「入口 → 话 → 关卡」三层，**关卡列表改为从游戏里读**，配置迁到 v2
@@ -416,6 +421,12 @@ Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" |
   三次都没开打时额外打印 `visible_texts()`（界面所有文字），方便下次直接对结构
 - 1.8.15：1.8.14 的词表太宽（裸的「負傷/受伤」），砸中「承受伤害」「负伤时会加快CP」
   这类说明文字，误判成负伤直接停手。收紧成「負傷中/负伤中/受傷中/受伤中」
+- 1.8.16：`back_to_entry_menu` 改看界面（`_at_entry_menu`）而不是 `stageState().type`——
+  游戏会记住上次停的层，type=2 但界面已是入口菜单，导致按 backBtn 把 StageSelect 关掉、
+  一路判「没进净化巡历」；`to_stage_select` 补坐标点击兜底和失败现场日志
+- 1.8.17：刷本进度落盘（`run_progress`：计划指纹 + done/target + 停止原因），
+  再点开始时弹「继续 / 从头」；`BotWorker(start_done=...)` 从第几场接着跑，
+  跑满/选从头/指纹不符都会清记录
 - 顺手修掉的坑：#18 输入卡死、#19 `firstMenuBtn` 是回主菜单、#20 汉化后硬编码标题对不上、
   #21 列表选中会自动滚动、#22 worker 里漏 import、#23 QMenu 白底、#24 曜日跨天不清、
   #25 计划区宽度不跟着长、#26 负伤弹窗被当成卡死；
@@ -464,6 +475,8 @@ Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" |
 | 1.8.13 | 认出「出陣の条件が整っていません / 負傷中」→ 停手提示，不再误判卡死重载 |
 | 1.8.14 | 负伤提示再修：扫整场景 + Label/RichText + 连查 3.2 秒；出阵失败打印界面文字 |
 | 1.8.15 | 负伤关键词收紧成「負傷中/受伤中」，不再命中说明文字里的「受伤」 |
+| 1.8.16 | 进不去选关：层数判断改看界面（topBtns + 卡片），不再信 stageState().type |
+| 1.8.17 | 刷本进度落盘，中途停掉可接着刷（开始前问「继续 / 从头」）|
 
 **环境**：CPython **3.13.17**（`E:\Apps\Python313\python.exe`）、PySide6 6.12.0、
 playwright 1.64.1、PyInstaller 6.22.3。原商店版 Python 3.11.9 已于 2026-11-17 卸载，

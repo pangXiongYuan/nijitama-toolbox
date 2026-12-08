@@ -217,9 +217,10 @@ class BotWorker(QThread):
     sig_done = Signal(str, int)
     sig_progress = Signal(int, int)
 
-    def __init__(self, cfg: dict, parent=None):
+    def __init__(self, cfg: dict, parent=None, start_done=0):
         super().__init__(parent)
         self.cfg = dict(cfg)
+        self._start_done = int(start_done or 0)   # 从上次进度接着刷
         self._cmds = queue.Queue()
         self._stop = False
         self._pause = threading.Event()
@@ -275,7 +276,7 @@ class BotWorker(QThread):
         log = self.sig_log.emit
         status = self.sig_status.emit
 
-        done = 0
+        done = self._start_done
         fails = 0
         target = int(cfg.get("runs", 5))
         interval = float(cfg.get("interval", 2.0))

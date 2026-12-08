@@ -900,32 +900,70 @@ class Game:
             return False
         return self.to_home()
 
+    def _wait_stage_select(self, timeout=3.0, stop_check=None):
+        """等 StageSelect 出现；返回是否成功"""
+        t0 = time.time()
+        while time.time() - t0 < timeout:
+            self.page.wait_for_timeout(500)
+            if stop_check is not None and stop_check():
+                return False
+            if self.ui_active("StageSelect"):
+                return True
+        return self.ui_active("StageSelect")
+
+    def _frame_delta(self, seconds=1.5):
+        """1.5 秒里游戏跑了多少帧；读不到返回 None"""
+        try:
+            f1 = self.js("()=>cc.director.getTotalFrames()")
+            self.page.wait_for_timeout(int(seconds * 1000))
+            f2 = self.js("()=>cc.director.getTotalFrames()")
+            if f1 is None or f2 is None:
+                return None
+            return f2 - f1
+        except Exception:
+            return None
+
     def to_stage_select(self, tries=4, allow_reload=True, stop_check=None):
         """
         Home -> StageSelect。
-        注意：只触发一次，然后耐心等 10 秒。
-        以前一次迭代里 click+press 点两下，第一次已经进去了、第二下又退出来，
-        会来回震荡导致一直进不去。
-        全部失败时怀疑页面卡死，自动重载一次再试。
+
+        真机踩到过：press 把 handler 发出去了（日志里有 emit），界面却纹丝不动、
+        后面一路「没进净化巡历」；而窗口明明在前台、帧数也在涨。
+        那种情况下补一次**真实坐标点击**往往就进去了，所以现在每个入口都试两种点法：
+        press(handler) -> 等 3 秒 -> 没反应就 click(坐标) -> 等 5 秒。
+        全部失败时先把现场写进日志（出陣是否可点 / stageState / 帧数 / 界面文字），
+        再决定要不要重载——不然日志只有「未进入战场列表」，看不出根因。
         """
         for i in range(1, tries + 1):
             if stop_check is not None and stop_check():
                 return False
             if self.ui_active("StageSelect"):
                 return True
-            if not self.is_active(P_DEPART):
-                self.page.wait_for_timeout(1000)
-                continue
-            r = self.press(P_DEPART)
-            self.log(f"      出陣#{i} press={r.get('called')}")
-            for _ in range(10):
-                self.page.wait_for_timeout(1000)
-                if stop_check is not None and stop_check():
-                    return False
-                if self.ui_active("StageSelect"):
-                    return True
+
+            depart_ok = self.is_active(P_DEPART)
+            r = self.press(P_DEPART) if depart_ok else {"called": None}
+            self.log(f"      出陣#{i} press={r.get('called')} 可点={depart_ok}")
+            if self._wait_stage_select(3, stop_check):
+                return True
+
+            # handler 发了但界面没动：换真实鼠标点击再试一次
+            self.log("      出陣没反应，改点坐标再试")
+            self.click(P_DEPART, f"出阵#{i}坐标")
+            if self._wait_stage_select(5, stop_check):
+                return True
+
         if self.ui_active("StageSelect"):
             return True
+
+        # 放弃前留证据
+        try:
+            st = self.js("__gt.stageState()") or {}
+        except Exception:
+            st = {}
+        self.log(f"      出陣失败现场：可点={self.is_active(P_DEPART)} stageState={st} "
+                 f"1.5秒帧增量={self._frame_delta()} screens={self.screens()}")
+        self.log(f"      当前界面文字：{self.visible_texts(10)}")
+
         if allow_reload and not (stop_check is not None and stop_check()):
             self.log("      出陣一直无响应（疑似游戏卡死），自动重载恢复")
             if self.reload_and_home():
@@ -950,6 +988,24 @@ class Game:
     def entry_btn_path(self, entry="junreki"):
         return "scene/Canvas/UI/StageSelect/topBtns/%s" % ENTRY_NODE.get(entry, "junrekiBtn")
 
+    def _at_entry_menu(self) -> bool:
+        """
+        是不是停在「入口菜单」那一层（顶部一排入口按钮，列表区没有卡片）。
+
+        不能只看 stageState().type：游戏会记住上次停留的层，
+        重新打开出陣时 type 还停在 2（战场列表），但界面上明明是入口菜单。
+        以前按 type 判断 → 以为还差一层 → 去按 backBtn → 整块 StageSelect 被关掉
+        → 回头一看「StageSelect 不在」→ 报「没进净化巡历」，反复重载也修不好。
+        """
+        try:
+            if not self.ui_active("StageSelect"):
+                return False
+            if not self.js("() => __gt.isActive('scene/Canvas/UI/StageSelect/topBtns')"):
+                return False
+            return not (self.js("__gt.cards()") or [])
+        except Exception:
+            return False
+
     def back_to_entry_menu(self, stop_check=None):
         """
         把选关界面退回最外层（顶部一排入口按钮那层）。
@@ -966,7 +1022,7 @@ class Game:
                 return False
             if not self.ui_active("StageSelect"):
                 return False
-            if st.get("type") == 0 and not cards:
+            if self._at_entry_menu():
                 return True
             # 只用 backBtn 一层层退。chapterBase/firstMenuBtn（ChapterBackParentBtn）
             # 是「回主菜单」，一按直接回主页，别用
@@ -981,7 +1037,7 @@ class Game:
                     return False
                 st = self.js("__gt.stageState()") or {}
                 cards = self.js("__gt.cards()") or []
-                if st.get("type") == 0 and not cards:
+                if self._at_entry_menu():
                     return True
         return False
 
