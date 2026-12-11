@@ -52,14 +52,13 @@ def run_once(g, idx: int, stage, log, stop_check=None, entry="junreki",
 
     # 1) 进入关卡（汉化容忍：标题打分 + 序号兜底）
     ent = g.click_card_smart(stage_title, stage_sub, stage_idx)
-    if ent == "wounded":
-        log(f"  [{idx}] ✗ 出阵条件不满足（队伍里有角色负伤？）")
-        g.shot(f"wounded_enter{idx}")
-        return "wounded"
-    if ent == "shortage":
-        log(f"  [{idx}] ⚠ 道具/资源不足（进关卡阶段）")
-        g.shot(f"shortage_enter{idx}")
-        return "shortage"
+    if ent in ("wounded", "tamamori", "shortage"):
+        msg = {"wounded": "出阵条件不满足（队伍里有角色负伤？）",
+               "tamamori": "魂守数量不足，无法出阵",
+               "shortage": "道具/资源不足（进关卡阶段）"}[ent]
+        log(f"  [{idx}] ✗ {msg}")
+        g.shot(f"{ent}_enter{idx}")
+        return ent
     if not ent:
         short = g.shortage_text()
         if short:
@@ -87,14 +86,13 @@ def run_once(g, idx: int, stage, log, stop_check=None, entry="junreki",
 
     # 2) 出阵
     sb = g.start_battle()
-    if sb == "wounded":
-        log(f"  [{idx}] ✗ 出阵条件不满足，无法出阵（多半是有角色负伤）")
-        g.shot(f"wounded{idx}")
-        return "wounded"
-    if sb == "shortage":
-        log(f"  [{idx}] ⚠ 道具/资源不足，无法出阵")
-        g.shot(f"shortage{idx}")
-        return "shortage"
+    if sb in ("wounded", "tamamori", "shortage"):
+        msg = {"wounded": "出阵条件不满足，无法出阵（多半是有角色负伤）",
+               "tamamori": "魂守数量不足，无法出阵",
+               "shortage": "道具/资源不足，无法出阵"}[sb]
+        log(f"  [{idx}] ✗ {msg}")
+        g.shot(f"{sb}{idx}")
+        return sb
     if not sb:
         g.shot(f"err{idx}_start")
         return "failed"

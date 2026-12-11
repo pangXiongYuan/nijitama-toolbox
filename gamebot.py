@@ -602,6 +602,8 @@ class Game:
         # 当前战场列表属于哪个入口/哪一话，用来判断要不要重新导航
         self._battle_list_of = None
         self._chapter_list_of = None      # 当前章节列表属于哪个入口
+        # 上次「卡在别的界面退不出来」而重载页面的时间，用来防一分钟内反复重载
+        self._home_reload_at = 0.0
 
     # ---------- 基础 ----------
     def js(self, expr, arg=None):
@@ -712,6 +714,556 @@ class Game:
             pass
         self.page.mouse.click(505, 560)
 
+    # ---------- 入浴（负伤恢复） ----------
+    P_BATH_BTN = "scene/Canvas/UI/mainMenu/bathBtn"
+    BATH_SLOTS = ["scene/Canvas/UI/Bath/u/bathPlate",
+                  "scene/Canvas/UI/Bath/u/bathPlate copy",
+                  "scene/Canvas/UI/Bath/d/bathPlate",
+                  "scene/Canvas/UI/Bath/d/bathPlate copy"]
+
+    def bath_state(self):
+        """
+        读四个浴槽的状态。
+        unlocked 只看 quickBtn：锁着的槽 SelectBtn 也是亮的，点下去会进购买界面，
+        所以「能不能用」必须用 quickBtn 判断，不能看 SelectBtn。
+        """
+        try:
+            return self.js(r"""() => {
+              const root = cc.director.getScene().getChildByName('Canvas').getChildByName('UI');
+              const bath = root.getChildByName('Bath');
+              if (!bath) return null;
+              const out = [];
+              for (const grp of ['u', 'd']) {
+                const g = bath.getChildByName(grp);
+                if (!g) continue;
+                for (const pl of g.children) {
+                  const face = pl.getChildByName('face');
+                  const quick = pl.getChildByName('quickBtn');
+                  const sel = pl.getChildByName('SelectBtn');
+                  const cd = pl.getChildByName('countdown');
+                  let left = null;
+                  if (cd && cd.activeInHierarchy) {
+                    const g2 = (n) => {
+                      const node = cd.getChildByName(n);
+                      const l = node && node.getComponent(cc.Label);
+                      return l && l.string ? parseInt(String(l.string), 10) : 0;
+                    };
+                    left = g2('hr') * 3600 + g2('min') * 60 + g2('sec');
+                  }
+                  out.push({path: 'scene/Canvas/UI/Bath/' + grp + '/' + pl.name,
+                            soaking: !!(face && face.activeInHierarchy),
+                            unlocked: !!(quick && quick.activeInHierarchy),
+                            can_pick: !!(sel && sel.activeInHierarchy),
+                            left: left});
+                }
+              }
+              return out;
+            }""")
+        except Exception:
+            return None
+
+    def open_bath(self, timeout=12, stop_check=None):
+        """回主页 → 点「入浴」 → 等 Bath 界面出现"""
+        if self.ui_active("Bath"):
+            return True
+        if not self.to_home(stop_check=stop_check):
+            return False
+        # 入浴按钮在侧边菜单里，有时要先展开菜单；两种按法都试一遍
+        for act in (lambda: self.tap_button(self.P_BATH_BTN),
+                    lambda: self.press(self.P_BATH_BTN),
+                    lambda: (self.tap_button("scene/Canvas/UI/mainMenu/menuBtn"),
+                             self.page.wait_for_timeout(600),
+                             self.tap_button(self.P_BATH_BTN))):
+            act()
+            if self._wait_ui("Bath", 3):
+                break
+        t0 = time.time()
+        while time.time() - t0 < timeout:
+            if stop_check is not None and stop_check():
+                return False
+            if self.ui_active("Bath"):
+                self.page.wait_for_timeout(600)
+                return True
+            self.page.wait_for_timeout(500)
+        self.log("      没能进入入浴界面")
+        return False
+
+    def bath_slots(self):
+        """可用的空槽：已解锁 + 没人在泡（锁着的槽别碰，点 SelectBtn 会进购买界面）"""
+        return [s for s in (self.bath_state() or []) if s["unlocked"] and not s["soaking"]]
+
+    def bath_select_injured(self):
+        """
+        在「选人」界面挑最惨的一个。
+        血条是 bar.width / red.width（满血两者相等），返回 {xy, ratio} 或 None。
+        """
+        data = self.js(r"""() => {
+          const ui = cc.director.getScene().getChildByName('Canvas').getChildByName('UI');
+          const sel = ui.getChildByName('Select');
+          if (!sel) return null;
+          const sv = sel.getChildByName('scrollView');
+          const content = sv && sv.getChildByName('view') && sv.getChildByName('view').getChildByName('content');
+          if (!content) return null;
+          const out = [];
+          content.children.forEach((it, i) => {
+            const btn = it.getChildByName('UIselectBtn');
+            if (!btn || !btn.activeInHierarchy) return;
+            // infoSpr2 亮着 = 这个角色正在泡（「入浴中」标记），不能再选
+            const mark = btn.getChildByName('infoSpr2');
+            if (mark && mark.activeInHierarchy) return;
+            const hp = btn.getChildByName('hpBar');
+            const red = hp && hp.getChildByName('red');
+            const bar = hp && hp.getChildByName('bar');
+            if (!red || !bar || !red.width) return;
+            const pos = __gt.xyOfNode(btn);
+            out.push({i: i, ratio: bar.width / red.width, xy: pos});
+          });
+          return out;
+        }""")
+        if not data:
+            return None
+        cand = [d for d in data if d.get("xy") and d["ratio"] < 0.95]
+        if not cand:
+            return None
+        cand.sort(key=lambda d: d["ratio"])
+        return cand[0]
+
+    def bath_put_one(self, slot_path, stop_check=None):
+        """往一个空槽里塞一个伤员；成功返回 True"""
+        if not self.tap_button(slot_path + "/SelectBtn"):
+            return False
+        t0 = time.time()
+        while time.time() - t0 < 8:
+            if stop_check is not None and stop_check():
+                return False
+            if self.ui_active("Select"):
+                break
+            self.page.wait_for_timeout(400)
+        if not self.ui_active("Select"):
+            self.log("      点「选人」没打开列表")
+            return False
+        self.page.wait_for_timeout(1200)      # 等列表把角色实例化出来
+        # 排序面板要是开着，先关掉（该面板关掉后节点还在，但 gamen 全 off）
+        if self.js("""() => {
+              const ui = cc.director.getScene().getChildByName('Canvas').getChildByName('UI');
+              const op = ui.getChildByName('Option');
+              const gm = op && op.getChildByName('gamen');
+              return !!(gm && gm.activeInHierarchy);
+            }"""):
+            self.press("scene/Canvas/UI/Option/gamen/okBtn")
+            self.page.wait_for_timeout(1200)
+
+        pick = self.bath_select_injured()
+        if not pick:
+            self.log("      列表里没有负伤的角色")
+            self.press("scene/Canvas/UI/Select/ReturnBtn copy")
+            self.page.wait_for_timeout(800)
+            return False
+
+        self.log(f"      选了个伤得最重的（血量 {pick['ratio']*100:.0f}%）")
+        if not self.tap_picker_item(pick["i"]):
+            self.page.mouse.click(pick["xy"][0], pick["xy"][1])
+        t0 = time.time()
+        while time.time() - t0 < 10:
+            if stop_check is not None and stop_check():
+                return False
+            if self.ui_active("Bath"):
+                self.page.wait_for_timeout(600)
+                return True
+            self.page.wait_for_timeout(500)
+        self.log("      选完之后没回到入浴界面")
+        return False
+
+    def tap_button(self, path, hold_ms=0):
+        """
+        真正“按一下”某个带 cc.Button 的节点。
+        不走鼠标坐标（部分界面根本落不进去），也不用 press() 直接调 handler
+        （会跳过按钮自己的按下/抬起状态，弹窗类按钮尤其不吃这套）。
+        做法是构造 EventTouch 交给 Button 的 _onTouchBegan/_onTouchEnded。
+        """
+        try:
+            ok = self.js(r"""(p) => {
+              const n = __gt.byPath(p);
+              if (!n || !n.activeInHierarchy) return false;
+              const b = n.getComponent(cc.Button);
+              if (!b) return false;
+              const bb = n.getBoundingBoxToWorld();
+              const t = new cc.Touch(bb.x + bb.width / 2, bb.y + bb.height / 2, 0);
+              const e = new cc.Event.EventTouch([t], true);
+              e.touch = t;
+              try { b._onTouchBegan(e); } catch (err) {}
+              try { b._onTouchEnded(e); } catch (err) {}
+              return true;
+            }""", path)
+            if hold_ms:
+                self.page.wait_for_timeout(hold_ms)
+            return bool(ok)
+        except Exception:
+            return False
+
+    def tap_picker_item(self, index):
+        """按选人列表里的第 index 项（同一层可能有多个同名节点，只能按序号取）"""
+        try:
+            return bool(self.js(r"""(i) => {
+              const ui = cc.director.getScene().getChildByName('Canvas').getChildByName('UI');
+              const sel = ui.getChildByName('Select');
+              const sv = sel && sel.getChildByName('scrollView');
+              const content = sv && sv.getChildByName('view') && sv.getChildByName('view').getChildByName('content');
+              const it = content && content.children[i];
+              const wrap = it && it.getChildByName('UIselectBtn');
+              if (!wrap || !wrap.activeInHierarchy) return false;
+              // Button 组件挂在 UIselectBtn/btn 上，不是 UIselectBtn 本身
+              const btn = wrap.getChildByName('btn') || wrap;
+              const b = btn.getComponent(cc.Button);
+              if (!b) return false;
+              const bb = btn.getBoundingBoxToWorld();
+              const t = new cc.Touch(bb.x + bb.width / 2, bb.y + bb.height / 2, 0);
+              const e = new cc.Event.EventTouch([t], true);
+              e.touch = t;
+              try { b._onTouchBegan(e); } catch (err) {}
+              try { b._onTouchEnded(e); } catch (err) {}
+              return true;
+            }""", int(index)))
+        except Exception:
+            return False
+
+    def _wait_ui(self, name, timeout=5.0, stop_check=None):
+        """等某个 UI 层出现"""
+        t0 = time.time()
+        while time.time() - t0 < timeout:
+            if stop_check is not None and stop_check():
+                return False
+            if self.ui_active(name):
+                self.page.wait_for_timeout(500)
+                return True
+            self.page.wait_for_timeout(400)
+        return self.ui_active(name)
+
+    # ---------- 魂守（出阵时数量不足） ----------
+    # 耐久决定档位（实测）：20 = 小魂守，50 = 中魂守，>=100 = 大魂守
+    TAMAMORI_SMALL_DURA = 20
+    TAMAMORI_MID_DURA = 50
+
+    def _tamamori_js(self, expr, arg=None):
+        return self.js(expr, arg) if arg is not None else self.js(expr)
+
+    def tamamori_items(self):
+        """读当前魂守选择列表：返回 [{i, dura, count, kind}]，读不到返回 []"""
+        try:
+            raw = self.js(r"""() => {
+              const ui = cc.director.getScene().getChildByName('Canvas').getChildByName('UI');
+              const sel = ui.getChildByName('Select');
+              const content = sel && sel.getChildByName('scrollView')
+                                && sel.getChildByName('scrollView').getChildByName('view')
+                                && sel.getChildByName('scrollView').getChildByName('view').getChildByName('content');
+              if (!content) return null;
+              const out = [];
+              content.children.forEach((it, i) => {
+                const box = it.getChildByName('UIselectBtn');
+                if (!box || !box.activeInHierarchy) return;
+                const numOf = (n) => {
+                  if (!n) return null;
+                  const walk = (x) => {
+                    if (!x) return null;
+                    for (const c of x.getComponents(cc.Component)) {
+                      if (typeof c.num === 'number') return c.num;
+                    }
+                    if (x.children) for (const c of x.children) { const v = walk(c); if (v !== null) return v; }
+                    return null;
+                  };
+                  return walk(n);
+                };
+                const dura = numOf(box.getChildByName('numberUp'));
+                const count = numOf(box.getChildByName('timeLimit'));
+                out.push({i, dura, count});
+              });
+              return out;
+            }""")
+        except Exception:
+            return []
+        rows = []
+        for r in raw or []:
+            dura, count = r.get("dura"), r.get("count")
+            if dura is None or count is None:
+                continue
+            kind = ("small" if dura <= self.TAMAMORI_SMALL_DURA
+                    else "mid" if dura <= self.TAMAMORI_MID_DURA else "big")
+            rows.append({"i": r["i"], "dura": dura, "count": count, "kind": kind})
+        return rows
+
+    def tamamori_open(self, plate=0):
+        """在编队界面点第 plate 个妖怪的魂守按钮，打开选择列表"""
+        try:
+            ok = self.js(r"""(idx) => {
+              const team = __gt.byPath('scene/Canvas/UI/Team/plateDataParent');
+              const pl = team && team.children[idx];       // 子节点本身就是 plateInfo
+              const n = pl && pl.getChildByName('tamamori');
+              if (!n) return false;
+              const b = n.getComponent(cc.Button);
+              if (!b) return false;
+              const bb = n.getBoundingBoxToWorld();
+              const t = new cc.Touch(bb.x + bb.width / 2, bb.y + bb.height / 2, 0);
+              const e = new cc.Event.EventTouch([t], true);
+              e.touch = t;
+              try { b._onTouchBegan(e); } catch (err) {}
+              try { b._onTouchEnded(e); } catch (err) {}
+              return true;
+            }""", int(plate))
+        except Exception:
+            return False
+        return bool(ok) and self._wait_ui("Select", 4)
+
+    def tamamori_tap_item(self, index):
+        """点列表里第 index 项（点下去就装上）"""
+        try:
+            return bool(self.js(r"""(i) => {
+              const ui = cc.director.getScene().getChildByName('Canvas').getChildByName('UI');
+              const content = ui.getChildByName('Select').getChildByName('scrollView')
+                                .getChildByName('view').getChildByName('content');
+              const it = content && content.children[i];
+              const box = it && it.getChildByName('UIselectBtn');
+              const btn = box && (box.getChildByName('btn') || box);
+              const b = btn && btn.getComponent(cc.Button);
+              if (!b) return false;
+              const bb = btn.getBoundingBoxToWorld();
+              const t = new cc.Touch(bb.x + bb.width / 2, bb.y + bb.height / 2, 0);
+              const e = new cc.Event.EventTouch([t], true);
+              e.touch = t;
+              try { b._onTouchBegan(e); } catch (err) {}
+              try { b._onTouchEnded(e); } catch (err) {}
+              return true;
+            }""", int(index)))
+        except Exception:
+            return False
+
+    def tamamori_tap_all(self):
+        """点「全員」（一键装备开关）"""
+        ok = self.tap_button("scene/Canvas/UI/Select/flagBtn")
+        self.page.wait_for_timeout(600)
+        return ok
+
+    def equip_tamamori(self, allow_all=True):
+        """
+        出阵被「魂守不足」拦下时用：
+        只在「小魂守(耐久20) / 中魂守(耐久50)」里挑所持最多的那种。
+        所持 > 6 → 走「全員」一键装备；否则逐个妖怪装。
+        返回 True 表示至少动手装过（调用方可以再试一次出阵）。
+        """
+        if not self._wait_ui("Team", 3):
+            self.log("      不在编队界面，没法换魂守")
+            return False
+        if not self.tamamori_open(0):
+            self.log("      打不开魂守选择列表")
+            return False
+        items = self.tamamori_items()
+        cand = [x for x in items if x["kind"] in ("small", "mid") and x["count"] > 0]
+        if not cand:
+            self.log("      小/中魂守都没货，换不了")
+            self.tap_button("scene/Canvas/UI/Select/ReturnBtn copy")
+            return False
+        best = max(cand, key=lambda x: x["count"])
+        kind_name = {"small": "小魂守", "mid": "中魂守"}[best["kind"]]
+        self.log(f"      挑了{kind_name}（耐久 {best['dura']}，所持 {best['count']}）")
+
+        if allow_all and best["count"] > 6:
+            self.tamamori_tap_all()
+            self.log("      用了「全員」一键装备")
+            self.tamamori_tap_item(best["i"])
+            self.page.wait_for_timeout(1500)
+            if self.confirm_open():
+                self._confirm_click("ok")
+            self._wait_ui("Team", 3)
+            return True
+
+        # 逐个装：每个妖怪各开一次列表，挑当前最多的那个
+        done = 0
+        for plate in range(6):
+            if not self.ui_active("Team"):
+                break
+            if not self.tamamori_open(plate):
+                break
+            items = self.tamamori_items()
+            cand = [x for x in items if x["kind"] in ("small", "mid") and x["count"] > 0]
+            if not cand:
+                self.tap_button("scene/Canvas/UI/Select/ReturnBtn copy")
+                break
+            pick = max(cand, key=lambda x: x["count"])
+            self.tamamori_tap_item(pick["i"])
+            self.page.wait_for_timeout(1200)
+            if self.confirm_open():
+                self._confirm_click("ok")
+            done += 1
+        self.log(f"      逐个装了 {done} 个妖怪")
+        self._wait_ui("Team", 3)
+        return done > 0
+
+    def confirm_open(self) -> bool:
+        """
+        通用确认框是不是开着。
+        注意：确认框挂在 Canvas/Confirm，**不在 Canvas/UI 下面**，
+        所以 screens() 看不见它——以前就是因此把「弹了框」误判成「没反应」。
+        """
+        try:
+            return bool(self.js(
+                "() => { const c = __gt.byPath('scene/Canvas/Confirm');"
+                " return !!(c && c.activeInHierarchy); }"))
+        except Exception:
+            return False
+
+    def info_open(self) -> bool:
+        """
+        游戏那个信息提示框（Canvas/Info）是不是开着。
+
+        负伤时那句「出陣の条件が整っていません 近江(負傷中)」挂在 Info/honbun 上，
+        **不是** Canvas/Confirm，所以 confirm_open() 一直看不见它——
+        1.9.4 之前所有「关提示框」的逻辑全都没落到这个框上。
+        """
+        try:
+            return bool(self.js(
+                "() => { const c = __gt.byPath('scene/Canvas/Info');"
+                " return !!(c && c.activeInHierarchy); }"))
+        except Exception:
+            return False
+
+    def close_info(self):
+        """
+        关掉 Canvas/Info 提示框。1.9.5 真机验证：InfoGamen.CloseBtn() 一次就关。
+
+        这框开着的时候，游戏里各界面按钮的 handler 全被短路——TeamReturnBtn、
+        ChapterBackBtn 都是「调得到、界面不动」，看着像退不出去，其实是它挡着。
+        """
+        if not self.info_open():
+            return True
+        self.log("      关 Info 提示框…")
+        for how, act in (
+            ("CloseBtn", lambda: self.call("InfoGamen", "CloseBtn")),
+            ("Hide", lambda: self.call("InfoGamen", "Hide")),
+            ("坐标", lambda: self.click("scene/Canvas/Info/cancelBtn", "关闭提示")),
+            ("tap", lambda: self.tap_button("scene/Canvas/Info/cancelBtn")),
+        ):
+            try:
+                act()
+            except Exception:
+                pass
+            for _ in range(6):
+                self.page.wait_for_timeout(250)
+                if not self.info_open():
+                    self.log(f"      Info 提示框关掉了（{how}）")
+                    return True
+        self.log(f"      ⚠ Info 提示框关不掉，screens={self.screens()}")
+        return False
+
+    def _confirm_click(self, which="ok"):
+        """点确认框的确定/取消；返回是否关掉了"""
+        path = "scene/Canvas/Confirm/all/over/btns/%sBtn" % ("ok" if which == "ok" else "ng")
+        # press() 调不动这个框（ConfirmOK 挂在好几个组件上，没一个真的执行），
+        # 必须走按钮自己的触摸回调
+        if not self.tap_button(path):
+            self.press(path)
+        for _ in range(10):
+            self.page.wait_for_timeout(400)
+            if not self.confirm_open():
+                return True
+        return False
+
+    def _slot_left(self, slot_path, state=None):
+        for s in (state if state is not None else (self.bath_state() or [])):
+            if s["path"] == slot_path:
+                return s.get("left")
+        return None
+
+    def bath_accelerate(self, slot_path, stop_below_min=0, max_presses=3):
+        """
+        按加速：**用 1 个道具就把这个角色直接治好**（回满血、槽位立刻空出），
+        不是把剩余时间一点点往下减，所以正常情况下按一次就结束。
+        只有「剩余时间还高于 stop_below_min 分钟」时才按；max_presses 是防手滑的保险。
+        先记下剩余时间，按完确认再比对——没生效就当失败，顺手取消确认框。
+        """
+        used = 0
+        for _ in range(max(1, int(max_presses))):
+            before = self._slot_left(slot_path)
+            if not before:
+                break
+            if stop_below_min and before <= int(stop_below_min) * 60:
+                break
+            self.tap_button(slot_path + "/quickBtn")
+            ok_open = False
+            for _ in range(10):
+                self.page.wait_for_timeout(400)
+                if self.confirm_open():
+                    ok_open = True
+                    break
+            if not ok_open:
+                self.log("      按加速没弹出确认框")
+                break
+            if not self._confirm_click("ok"):
+                self._confirm_click("ng")
+                self.log("      ⚠ 确认框脚本点不动，已取消（这槽继续自然泡）")
+                break
+            self.page.wait_for_timeout(1200)
+            after = self._slot_left(slot_path)
+            if after is not None and after >= before - 60:
+                self.log("      加速后剩余时间没明显变化，停止加速")
+                break
+            used += 1
+            self.log(f"      加速成功，用了 {used} 个道具（角色已回满、槽已空出）")
+            if after is None:
+                break          # 角色已经治好，正常就该走到这里
+
+        return used
+
+    def bath_heal(self, accel_after_min=0, accel_max=1, stop_check=None):
+        """
+        把负伤角色放进浴槽。
+        accel_after_min > 0 时，剩余时间超过这么多分钟才用加速（每次消耗 1 个道具）。
+        返回：>0 = 放进去几个；0 = 进了浴界面但没有空槽；
+        -1 = 连浴界面都没进去（上层要分开报，别一句话糊过去）。
+        """
+        if not self.open_bath(stop_check=stop_check):
+            return -1
+        put = 0
+        for _ in range(4):
+            free = self.bath_slots()
+            if not free:
+                self.log("      没有空槽了（要么都在泡，要么没解锁）")
+                break
+            slot = free[0]["path"]
+            if not self.bath_put_one(slot, stop_check=stop_check):
+                break
+            put += 1
+            # 刚放进去的这个槽，看剩余时间决定要不要加速
+            left = self._slot_left(slot) or 0
+            if accel_after_min > 0 and left > accel_after_min * 60:
+                self.log(f"      剩余 {left//3600}h{left%3600//60}m，超过阈值，加速")
+                self.bath_accelerate(slot, stop_below_min=accel_after_min,
+                                     max_presses=accel_max)
+        return put
+
+    def bath_wait_done(self, stop_check=None, pause_check=None, timeout=6 * 3600):
+        """
+        等浴槽里的都泡完（负伤恢复）。每 1 分钟看一次，每 3 分钟报一行剩余时间。
+        返回 True 表示没有在泡的了。
+        """
+        t0 = time.time()
+        last_log = 0
+        while time.time() - t0 < timeout:
+            if stop_check is not None and stop_check():
+                return False
+            if pause_check is not None and pause_check():
+                if not pause_check():
+                    pass
+            st = self.bath_state() or []
+            soaking = [s for s in st if s["soaking"]]
+            if not soaking:
+                return True
+            if time.time() - last_log > 180:
+                last_log = time.time()
+                best = min((s["left"] or 0) for s in soaking)
+                self.log(f"      还在泡：{len(soaking)} 个，最快还剩 "
+                         f"{best//3600}h{best%3600//60}m{best%60}s")
+            self.page.wait_for_timeout(60000)
+        return False
+
     def boot(self, timeout=240, reuse=False):
         """
         等引擎 + 穿门到 Top。
@@ -730,6 +1282,9 @@ class Game:
                 pass
             self.page.wait_for_timeout(1000)
         self.js(JS_LIB)
+        if not self.js("typeof __gt !== 'undefined'"):
+            self.log("      !! JS 辅助库没注入成功（__gt 不存在），导航和点击都会失灵")
+            return False
 
         # 普通模式/读取关卡时，可能已经停在主界面或关卡列表，
         # 这时不该再等「标题画面」。
@@ -794,14 +1349,26 @@ class Game:
         self.log(f"    boot 超时，当前界面={self.screens()}")
         return False
 
-    def to_home(self, timeout=90):
+    def to_home(self, timeout=90, stop_check=None):
         """
         Top -> Home。
         开场链（新闻/登录奖励/教程）用「边催边查」的方式推进，
         不做固定长睡眠，比原来的固定 20 秒等待快很多。
+
+        1.9.1：加 stop_check。入浴流程里 to_home 会连跑好几次长等待，
+        以前谁都没查停止标志，按了停止还要再转半分钟才收手。
         """
+        def stopped():
+            return stop_check is not None and stop_check()
+
         if self.ui_active("Home"):
             return True
+
+        # 通用确认框是全屏遮罩，它在的时候游戏里所有按钮的 handler 都会被短路
+        # （TeamReturnBtn / ChapterBackBtn 都是这个毛病：调到、没反应）。先关掉它。
+        if self.info_open() or self.confirm_open():
+            self.log("    有提示框挡着，先关掉")
+            self._dismiss_hint()
 
         # 停在任务报告书 / 章末界面时，先处理掉再回主页
         try:
@@ -810,6 +1377,8 @@ class Game:
                 self.log("    战斗进行中，等它结束…")
                 t0w = time.time()
                 while time.time() - t0w < 300:
+                    if stopped():
+                        return False
                     if self.js("()=>__gt.reportReady()") or self.ui_active("chapterEnd"):
                         break
                     self.page.wait_for_timeout(5000)
@@ -826,6 +1395,81 @@ class Game:
             pass
         if self.ui_active("Home"):
             return True
+        if self.ui_active("Team"):
+            # 负伤/资源不足停手时经常停在编队界面。这里不认的话会去等「開始」按钮，
+            # 那按钮在编队界面根本不存在，白等 80 秒还失败两次。
+            # 1.9.1：真机实测 press 只调 handler，编队界面的返回按钮不吃这套
+            # （2026-12-10 连按 12 次都没退出来），所以补 tap_button 兜底。
+            self.log("    当前在编队界面，先退回上一页")
+            # 先补一次「抬起」：万一之前那次拖拽/点击的 up 丢了，
+            # 游戏会一直认为有手指按着，后面按什么都没反应
+            try:
+                self.release_mouse()
+            except Exception:
+                pass
+            exited = False
+            for how, act in (
+                # 1.9.3：游戏自己的「从编队回章节」。源码是干净的单句
+                #   changeGamen.Change(Gamen.X)
+                # 不像 returnBtn 那样外面套着一层 GV 状态短路，所以放第一档。
+                ("returnchapter", lambda: self.call("TeamGamen", "ReturnToChapter")),
+                ("tap", lambda: self.tap_button("scene/Canvas/UI/Team/returnBtn")),
+                ("click", lambda: self.click("scene/Canvas/UI/Team/returnBtn", "编队返回")),
+                ("press", lambda: self.press("scene/Canvas/UI/Team/returnBtn")),
+                ("back", lambda: self.tap_button("scene/Canvas/UI/DownBack/BackBtn")),
+            ):
+                try:
+                    act()
+                except Exception as e:
+                    self.log(f"    编队返回（{how}）抛异常: {e}")
+                for _ in range(8):
+                    self.page.wait_for_timeout(500)
+                    if stopped():
+                        return False
+                    if not self.ui_active("Team"):
+                        exited = True
+                        break
+                if exited:
+                    self.log(f"    编队界面退出了（{how}）")
+                    break
+            if not exited:
+                # 2026-12-10 真机抓到的真相：四档都能「调到」，但界面不动。
+                # 把 Buttons.TeamReturnBtn 的源码 dump 出来看，它开头是一个 && 短路：
+                #   先查一个 GV 状态，条件不成立就整句跳过，连 SE 都不播。
+                # 也就是说按钮没坏、handler 也进去了，是游戏内部状态把返回挡掉了——
+                # 和第四节第 11 条那种「输入卡死」一个表现：画面正常、按钮正常、就是没反应。
+                # 这种只能重载页面把输入/界面状态整个重置。
+                self.log(f"    ⚠ 五档都按不动（含 ReturnToChapter），screens={self.screens()}")
+                now = time.time()
+                if now - self._home_reload_at < 60:
+                    self.log("    一分钟内刚重载过，不重复重载，先停手")
+                    return False
+                self._home_reload_at = now
+                self.log("    改重载页面自救（最后一档，别的基本都试过了）")
+                return self.reload_and_home(stop_check=stop_check)
+            if self.ui_active("Home"):
+                return True
+
+        # 入浴 / 选人 / 商店这类子界面：点全局返回键回主页。
+        # 不做这一步的话会掉进下面的「等開始按钮」循环，白等 80 秒。
+        for _ in range(4):
+            if self.ui_active("Home"):
+                return True
+            if not self.ui_active("DownBack"):
+                break
+            self.log("    当前在子界面，按返回键回主页")
+            self.tap_button("scene/Canvas/UI/DownBack/BackBtn")
+            for _ in range(12):
+                self.page.wait_for_timeout(500)
+                if stopped():
+                    return False
+                if self.confirm_open():
+                    self._confirm_click("ok")
+                if self.ui_active("Home"):
+                    return True
+        if self.ui_active("Home"):
+            return True
+
         if self.ui_active("StageSelect"):
             self.log("    当前在关卡界面，先返回主页面")
             # 从「戦場列表」回主页要连按多次（列表→章节→选关→主页）
@@ -834,12 +1478,40 @@ class Game:
                     return True
                 if not self.ui_active("StageSelect"):
                     break
-                r = self.press("scene/Canvas/UI/StageSelect/backBtn")
-                self.log(f"    返回键#{attempt} -> {r}")
-                for _ in range(8):
-                    self.page.wait_for_timeout(1000)
-                    if self.ui_active("Home"):
-                        return True
+                if self.info_open() or self.confirm_open():
+                    self.log("    关卡界面还挂着提示框，先关")
+                    self._dismiss_hint()
+                # 1.9.4：ChapterBackBtn 和 TeamReturnBtn 一个毛病——handler 外面套着状态短路，
+                # 调到、没反应。直接调 StageSelectGamen 自己的返回方法（PushBackBtn 是
+                # 按钮 handler 最后落到的地方，BackParentBtn 是往上退一层）。
+                tried = []
+                for how, act in (
+                    ("call.PushBackBtn", lambda: self.call("StageSelectGamen", "PushBackBtn")),
+                    ("press", lambda: self.press("scene/Canvas/UI/StageSelect/backBtn")),
+                    ("call.BackParentBtn", lambda: self.call("StageSelectGamen", "BackParentBtn")),
+                    ("tap", lambda: self.tap_button("scene/Canvas/UI/StageSelect/backBtn")),
+                ):
+                    if stopped():
+                        return False
+                    try:
+                        r = act()
+                    except Exception as e:
+                        r = f"ERR {e}"
+                    tried.append(f"{how}={r}")
+                    for _ in range(6):
+                        self.page.wait_for_timeout(700)
+                        if stopped():
+                            return False
+                        if self.ui_active("Home"):
+                            self.log(f"    返回键#{attempt} 生效（{how}）")
+                            return True
+                        if not self.ui_active("StageSelect"):
+                            break
+                    if not self.ui_active("StageSelect"):
+                        break
+                if not self.ui_active("StageSelect"):
+                    break
+                self.log(f"    返回键#{attempt} 四档都没退出去: {'; '.join(tried)}")
             if self.ui_active("Home"):
                 return True
 
@@ -853,6 +1525,8 @@ class Game:
             # 关键：等「開始」按钮真的可点再点，否则第一次点击完全无效（会白等 30 秒）
             ready = False
             for _ in range(40):
+                if stopped():
+                    return False
                 if self.ui_active("Home"):
                     return True
                 if self.is_active(P_START):
@@ -860,7 +1534,9 @@ class Game:
                     break
                 self.page.wait_for_timeout(500)
             if not ready:
-                self.log(f"    開始按钮一直不可点，screens={self.screens()}")
+                # 编队/入浴这类界面本来就没有「開始」，再转下去纯属空转
+                self.log(f"    開始按钮一直不可点（第 {round_no} 轮），"
+                         f"screens={self.screens()}")
                 continue
 
             self.click(P_START, f"StartBtn#{round_no}")
@@ -869,6 +1545,8 @@ class Game:
             deadline = time.time() + 6
             i = 0
             while time.time() < deadline:
+                if stopped():
+                    return False
                 if self.ui_active("Home"):
                     self.log(f"    Home ✓（第 {round_no} 轮，{i * 0.6:.0f}s）")
                     return True
@@ -887,7 +1565,7 @@ class Game:
 
         return self.ui_active("Home")
 
-    def reload_and_home(self):
+    def reload_and_home(self, stop_check=None):
         """页面卡死时：重载 -> 等引擎 -> 回主页"""
         self.log("      重载页面…")
         try:
@@ -898,7 +1576,7 @@ class Game:
         if not self.boot():
             self.log("      重载后引擎未就绪")
             return False
-        return self.to_home()
+        return self.to_home(stop_check=stop_check)
 
     def _wait_stage_select(self, timeout=3.0, stop_check=None):
         """等 StageSelect 出现；返回是否成功"""
@@ -947,22 +1625,24 @@ class Game:
                 return True
 
             # handler 发了但界面没动：换真实鼠标点击再试一次
-            self.log("      出陣没反应，改点坐标再试")
-            self.click(P_DEPART, f"出阵#{i}坐标")
+            self.log("      出陣没反应，改用触摸回调再试")
+            self.tap_button(P_DEPART)
             if self._wait_stage_select(5, stop_check):
                 return True
 
         if self.ui_active("StageSelect"):
             return True
 
-        # 放弃前留证据
+        # 放弃前留证据（界面文字扫一次就够，别调两遍）
         try:
             st = self.js("__gt.stageState()") or {}
         except Exception:
             st = {}
-        self.log(f"      出陣失败现场：可点={self.is_active(P_DEPART)} stageState={st} "
+        probe = self.scene_probe(10) or {}
+        self.log(f"      出陣失败现场：可点={self.is_active(P_DEPART)} "
+                 f"确认框={self.confirm_open()} stageState={st} "
                  f"1.5秒帧增量={self._frame_delta()} screens={self.screens()}")
-        self.log(f"      当前界面文字：{self.visible_texts(10)}")
+        self.log(f"      当前界面文字：{probe.get('texts', '')}")
 
         if allow_reload and not (stop_check is not None and stop_check()):
             self.log("      出陣一直无响应（疑似游戏卡死），自动重载恢复")
@@ -1048,22 +1728,55 @@ class Game:
             return False
 
     def _wait_chapter_list(self, timeout=20, stop_check=None) -> bool:
+        """
+        等到「这个入口的列表里出现了卡片」。
+        以前要求 stageState().type == 0，可游戏会记住上次停在战场列表（type=2），
+        卡片明明已经出来也判失败 → 概率性「没进四方山绘卷」。现在只看界面：
+        有卡片、且不在入口菜单，就算进来；是章节还是战场，交给 _ensure_chapter_layer。
+        """
         t0 = time.time()
         while time.time() - t0 < timeout:
             if stop_check is not None and stop_check():
                 return False
-            st = self.js("__gt.stageState()") or {}
-            if st.get("type") == 0 and self._has_cards():
+            if self._has_cards() and not self._at_entry_menu():
                 self.page.wait_for_timeout(900)      # 等列表把卡片实例化齐
                 return True
             self.page.wait_for_timeout(1000)
+        return False
+
+    def _ensure_chapter_layer(self, stop_check=None) -> bool:
+        """
+        确认停在「章节列表」。如果游戏还记着上次的战场列表（type==2）、而且卡片有内容，
+        就按一次 backBtn 往上退一层（真机验证：战场列表按 backBtn 会回到章节列表，
+        StageSelect 不会关；只有入口菜单按 backBtn 才会整块关掉）。
+        """
+        try:
+            st = self.js("__gt.stageState()") or {}
+        except Exception:
+            return False
+        if st.get("type") != 2 or not self._has_cards():
+            return True
+        self.log("      当前停在战场列表，按返回键回章节列表")
+        self.press("scene/Canvas/UI/StageSelect/backBtn")
+        t0 = time.time()
+        while time.time() - t0 < 8:
+            self.page.wait_for_timeout(500)
+            if stop_check is not None and stop_check():
+                return False
+            if not self.ui_active("StageSelect"):
+                return False
+            if not self._has_cards():
+                return True
+            st = self.js("__gt.stageState()") or {}
+            if st.get("type") != 2:
+                return True
         return False
 
     def open_entry(self, entry="junreki", stop_check=None):
         """退回最外层 → 点进指定入口 → 等章节列表出现（失败就回主页重来一次）"""
         if entry == "weekday":
             if not self.ui_active("StageSelect"):
-                self.to_home()
+                self.to_home(stop_check=stop_check)
                 if not self.to_stage_select(stop_check=stop_check):
                     return False
             return self.open_weekday(stop_check=stop_check)
@@ -1072,14 +1785,14 @@ class Game:
         for attempt in (1, 2):
             if stop_check is not None and stop_check():
                 return False
-            # 已经在这个入口的章节列表上就别再绕一圈
-            if self._chapter_list_of == entry:
-                st = self.js("__gt.stageState()") or {}
-                if st.get("type") == 0 and self._has_cards():
+            # 已经在这个入口的列表上就别再绕一圈（层数不对会自己退一层）
+            if self._chapter_list_of == entry and self._has_cards() \
+                    and not self._at_entry_menu():
+                if self._ensure_chapter_layer(stop_check):
                     return True
 
             if not self.ui_active("StageSelect"):
-                self.to_home()
+                self.to_home(stop_check=stop_check)
                 if not self.to_stage_select(stop_check=stop_check):
                     continue
 
@@ -1098,13 +1811,13 @@ class Game:
                             if xy2:      # 再点一次（第一次可能只是把界面唤醒）
                                 self.page.mouse.click(xy2[0], xy2[1])
                                 ok = self._wait_chapter_list(timeout=12, stop_check=stop_check)
-                if ok:
+                if ok and self._ensure_chapter_layer(stop_check):
                     self._chapter_list_of = entry
                     return True
 
             self.log(f"      第{attempt}次没进「{name}」，回主页重走")
             self._chapter_list_of = None
-            self.to_home()
+            self.to_home(stop_check=stop_check)
         return False
 
     @staticmethod
@@ -1323,7 +2036,15 @@ class Game:
             self.page.wait_for_timeout(400)
 
         # 到底了还没有：说明在更上面，回顶再扫一遍
-        self.scroll_list_top()
+        if not self.scroll_list_top():
+            # 1.9.1：刚切到战场列表时 scrollView 可能还没就绪，JS 回顶会直接失败；
+            # 这时只靠 swipe_list 一路往下滚，永远回不到顶部那几张卡。
+            # 真机（2026-12-10）就是卡在「列表里明明有这张卡，却一直说没找到」。
+            self.log("      JS 回顶没成功，改用手势拉回顶部")
+            for _ in range(6):
+                self.swipe_list(260, rect)
+                self.page.wait_for_timeout(350)
+                self.wait_scroll_idle()
         self.page.wait_for_timeout(600)
         for _ in range(max_steps):
             xy = self.card_xy(title, sub)
@@ -1393,19 +2114,27 @@ class Game:
             return False
 
     def is_list_at_bottom(self):
-        """判断列表是否已经滑到底"""
+        """
+        判断列表是否已经滑到底。
+
+        1.9.1：以前只要读不到滚动范围就一律当「到底」，于是刚切到战场列表、
+        内容还没撑开（max.y = 0）的时候直接收工，下面的关卡根本没机会被滚出来
+        ——2026-12-10 真机「选关卡住 35 秒」就是这条。现在改成「读不到就当成还没到底」，
+        靠调用方的 max_steps 兜底：宁可多滚几次，也别提前放弃。
+        """
         try:
             return bool(self.js("""() => {
               const n = __gt.byPath('scene/Canvas/UI/StageSelect/scrollView');
-              if (!n) return true;
+              if (!n) return true;                        // 压根没有列表：算到底
               const sv = n.getComponent(cc.ScrollView);
               if (!sv || !sv.content) return true;
               const max = sv.getMaxScrollOffset ? sv.getMaxScrollOffset() : null;
-              if (!max) return true;
+              if (!max) return false;                     // 读不到范围：还没到底
+              if (Math.abs(max.y) < 1) return false;      // 内容没撑开：还没到底
               return Math.abs(sv.content.y - max.y) < 4;
             }"""))
         except Exception:
-            return True
+            return False
 
     def collect_all_cards(self, max_steps=12, require_sub=True):
         """
@@ -1750,11 +2479,9 @@ class Game:
         block = self.blocked_text()
         if block:
             self.log(f"      ⚠ 出阵被拦下：{block}")
-            okb = self.find_by_handler("ConfirmOK")
-            if okb:
-                self.click(okb[0], "关闭提示")
-                self.page.wait_for_timeout(1500)
-            return "wounded"
+            self.find_by_handler("ConfirmOK")
+            self._dismiss_hint()
+            return self.blocked_reason() or "wounded"
 
         short = self.shortage_text()
         if short:
@@ -1803,23 +2530,29 @@ class Game:
         except Exception:
             return ""
 
-    def blocked_text(self):
-        """
-        检测「出阵条件不满足」类提示：最典型的是有角色负伤——
-        弹窗写「出陣の条件が整っていません / 安房(負傷中)」。
-        这类弹窗不吃 shortage_text 的词表（整っていません 是「いません」不是「ありません」），
-        以前探不到，被当成「点了没反应」一路重载。
+    _BLOCK_KEYS = ["整っていません", "整いません", "出陣できません", "出陣の条件",
+                   "出阵条件", "負傷中", "负伤中", "受傷中", "受伤中",
+                   # 魂守不足也是「出阵条件不满足」的一种，但它要靠换魂守解决
+                   "魂守の数が不足", "魂守数量不足", "祭壇で"]
 
-        扫的是整个场景（不只 Canvas/UI），Label 和 RichText 都看——
-        弹窗可能挂在别的层上，汉化脚本也可能把字换成「受伤」之类。
+    def scene_probe(self, limit=18):
+        """
+        一次扫描拿两样东西：命中的「出阵条件不满足」类文字 + 界面文字样本。
+        以前 blocked_text() 和 visible_texts() 各扫一遍整个场景，出阵失败时
+        还要连扫 8 次，没必要。
         """
         try:
-            return self.js(r"""() => {
+            return self.js(r"""(args) => {
+              const keys = args[0], limit = args[1];
               const root = cc.director.getScene();
-              const hits = [];
-              // 只认带状态后缀的写法：裸的「負傷/受伤」会命中「承受伤害」「负伤时会加快CP」这类说明文字
-              const keys = ['整っていません', '整いません', '出陣できません', '出陣の条件',
-                            '出阵条件', '負傷中', '负伤中', '受傷中', '受伤中'];
+              const hits = [], texts = [];
+              // 命中时把节点路径也带上：负伤弹窗到底挂在哪，看日志一眼就知道
+              const pathOf = (nd) => {
+                const parts = [];
+                let x = nd;
+                while (x && x.parent) { parts.unshift(x.name || '?'); x = x.parent; }
+                return parts.join('/');
+              };
               const walk = (n, d) => {
                 if (!n || d > 20) return;
                 try {
@@ -1827,12 +2560,17 @@ class Game:
                     const l = n.getComponent(cc.Label);
                     let s = (l && l.string) ? String(l.string) : '';
                     if (!s) {
-                      const r = n.getComponent(cc.RichText);
-                      if (r && r.string) s = String(r.string).replace(/<[^>]*>/g, '');
+                      const rt = n.getComponent(cc.RichText);
+                      if (rt && rt.string) s = String(rt.string);
                     }
+                    s = s.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
                     if (s) {
+                      if (texts.length < limit) texts.push(n.name + '=' + s.slice(0, 40));
                       for (const k of keys) {
-                        if (s.indexOf(k) >= 0) { hits.push(s); break; }
+                        if (s.indexOf(k) >= 0) {
+                          hits.push(pathOf(n) + ' :: ' + s.slice(0, 60));
+                          break;
+                        }
                       }
                     }
                   }
@@ -1840,47 +2578,60 @@ class Game:
                 if (n.children) for (const c of n.children) walk(c, d + 1);
               };
               walk(root, 0);
-              return hits.slice(0, 5).join(' / ');
-            }""")
+              return {blocked: hits.slice(0, 5).join(' / '), texts: texts.join(' | ')};
+            }""", [self._BLOCK_KEYS, int(limit)])
         except Exception:
+            return {"blocked": "", "texts": ""}
+
+    def blocked_text(self):
+        """有没有「出阵条件不满足」类提示（负伤 / 魂守不足），返回命中的那句"""
+        return (self.scene_probe() or {}).get("blocked", "")
+
+    def blocked_reason(self):
+        """把命中语翻译成原因：'tamamori'（魂守不足）/ 'wounded'（负伤）/ ''（没有）"""
+        t = self.blocked_text()
+        if not t:
             return ""
+        if "魂守" in t or "祭壇で" in t:
+            return "tamamori"
+        return "wounded"
 
     def visible_texts(self, limit=18):
-        """把当前界面上能看到的所有文字拼一行，出问题时写进日志方便对结构"""
-        try:
-            return self.js(r"""(limit) => {
-              const root = cc.director.getScene();
-              const out = [];
-              const walk = (n, d) => {
-                if (!n || d > 20 || out.length >= limit) return;
-                try {
-                  if (n.activeInHierarchy) {
-                    const l = n.getComponent(cc.Label);
-                    let s = (l && l.string) ? String(l.string) : '';
-                    if (!s) {
-                      const r = n.getComponent(cc.RichText);
-                      if (r && r.string) s = String(r.string);
-                    }
-                    s = s.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
-                    if (s) out.push(n.name + '=' + s.slice(0, 40));
-                  }
-                } catch (e) {}
-                if (n.children) for (const c of n.children) walk(c, d + 1);
-              };
-              walk(root, 0);
-              return out.join(' | ');
-            }""", limit)
-        except Exception:
-            return ""
+        """当前界面上能看到的所有文字，出问题时写进日志方便对结构"""
+        return (self.scene_probe(limit) or {}).get("texts", "")
 
     def _dismiss_hint(self):
-        """点掉当前提示框（负伤/资源不足这类）"""
-        okb = self.find_by_handler("ConfirmOK")
-        if okb:
-            self.click(okb[0], "关闭提示")
-        else:
-            self.call("Buttons", "ConfirmOK")
-        self.page.wait_for_timeout(1200)
+        """
+        点掉当前提示框（负伤/资源不足这类）。返回是否确认关掉了。
+
+        1.9.4：以前三种打法各试一次就完事，也没打日志，关不掉的时候外面完全看不见。
+        现在逐个打法等一会儿确认，关不掉就把状态写进日志——负伤弹窗关不掉的话，
+        后面所有界面的返回键都会被它短路，卡在哪儿都退不出来。
+        """
+        # 负伤/条件不足这类提示挂在 Canvas/Info，不归 Canvas/Confirm 管，先处理它
+        if self.info_open():
+            return self.close_info()
+        if not self.confirm_open():
+            return True
+        self.log("      关提示框…")
+        for how in ("tap", "坐标", "handler"):
+            if how == "tap":
+                self.tap_button("scene/Canvas/Confirm/all/over/btns/okBtn")
+            elif how == "坐标":
+                okb = self.find_by_handler("ConfirmOK")
+                if okb:
+                    self.click(okb[0], "关闭提示")
+                else:
+                    continue
+            else:
+                self.call("Buttons", "ConfirmOK")
+            for _ in range(6):
+                self.page.wait_for_timeout(300)
+                if not self.confirm_open():
+                    self.log(f"      提示框关掉了（{how}）")
+                    return True
+        self.log(f"      ⚠ 提示框关不掉，screens={self.screens()}")
+        return False
 
     def start_battle(self):
         """Team 界面点出阵（handler+真实点击双保险，并校验是否开打）"""
@@ -1908,7 +2659,7 @@ class Game:
             if block:
                 self.log(f"      ⚠ 出阵被拦下：{block}")
                 self._dismiss_hint()
-                return "wounded"
+                return self.blocked_reason() or "wounded"
 
             if self.ui_active("ConfirmGamen") or self.find_by_handler("ConfirmOK"):
                 self.log("      确认弹窗 -> OK")
@@ -1925,7 +2676,7 @@ class Game:
             if block:
                 self.log(f"      ⚠ 出阵被拦下：{block}")
                 self._dismiss_hint()
-                return "wounded"
+                return self.blocked_reason() or "wounded"
 
             short = self.shortage_text()
             if short:
@@ -2358,7 +3109,7 @@ class Game:
 
             # 其它情况：尝试回 Home 再出发
             self.log(f"      settle{i}: screens={self.screens()} 尝试回 Home")
-            self.to_home()
+            self.to_home(stop_check=stop_check)
             self.to_stage_select(stop_check=stop_check)
         return False
 

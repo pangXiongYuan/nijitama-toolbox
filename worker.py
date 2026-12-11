@@ -27,6 +27,7 @@ from playwright.sync_api import sync_playwright
 
 import farmcore
 import gamebot
+import weekdaylog
 from gamebot import PROFILE, Game, attach, spawn_chrome, wait_port
 
 _KEEP = []  # 保活容器
@@ -134,6 +135,9 @@ class ListWorker(QThread):
                     page.wait_for_timeout(1000)
                 out = [{"title": c["title"], "sub": c.get("sub", ""),
                         "idx": c.get("idx", i)} for i, c in enumerate(cards)]
+                rec = weekdaylog.record(out)
+                if rec:
+                    self._log("曜日留档：" + weekdaylog.describe(rec))
             elif self.kind == "chapters":
                 name = gamebot.ENTRY_NAME.get(self.entry, self.entry)
                 self._log(f"读取「{name}」的章节列表…")
@@ -284,6 +288,11 @@ class BotWorker(QThread):
         entry = "weekday" if entry == "weekday" else entry
         chapter = cfg.get("chapter") or {}
         stages = cfg.get("stages") or []
+        # 曜日任務每天换关卡，开刷时顺手把今天这份记进历史（读列表那次也会记，这里兜个底）
+        if entry == "weekday" and stages:
+            rec = weekdaylog.record(stages)
+            if rec:
+                log("曜日留档：" + weekdaylog.describe(rec))
         mode = cfg.get("mode", "oneclick")
         after = cfg.get("after", "keep")
 
@@ -378,6 +387,30 @@ class BotWorker(QThread):
             csub = chapter.get("sub", "")
             if entry == "weekday":
                 g.open_weekday(stop_check=self._stopped)
+                # 列表如果是池子填的（source=pool），先跟游戏里的实际名单核一遍：
+                # 池子的名字可能被汉化改写、顺序也可能不一样，直接照着点容易点错关。
+                wsrc = ((cfg.get("entries") or {}).get("weekday") or {}).get("source")
+                if wsrc == "pool" and not self._stopped():
+                    status("核对曜日名单…")
+                    try:
+                        cards = g.weekday_cards()
+                    except Exception:
+                        cards = []
+                    if cards:
+                        times = {(s.get("title"), s.get("sub")): s.get("times", 1)
+                                 for s in stages}
+                        stages = [{"title": c["title"], "sub": c.get("sub", ""),
+                                   "times": times.get((c["title"], c.get("sub", "")), 1),
+                                   "idx": c.get("idx", i)}
+                                  for i, c in enumerate(cards)]
+                        log("已按游戏里的实际名单核对：%d 关" % len(stages))
+                        try:
+                            weekdaylog.record([{"title": s["title"], "sub": s["sub"]}
+                                               for s in stages])
+                        except Exception:
+                            pass
+                    else:
+                        log("游戏里没读到曜日名单，先用池子的 %d 关" % len(stages))
             else:
                 if not g.to_battle_list(entry=entry, chapter_title=ctitle,
                                         chapter_sub=csub, stop_check=self._stopped):
@@ -448,11 +481,59 @@ class BotWorker(QThread):
                         self.sig_done.emit("恢复失败，已停止", done)
                         return
                     continue
+                elif st == "tamamori":
+                    if not cfg.get("tamamori_auto", True):
+                        self.sig_done.emit(
+                            "魂守数量不足，出不了阵（自动换魂守关着）。\n"
+                            "去编队界面把魂守补上再来。", done)
+                        return
+                    log("  ⚠ 魂守数量不足，自动换魂守")
+                    status("换魂守…")
+                    if not g.equip_tamamori(allow_all=True):
+                        self.sig_done.emit(
+                            "魂守数量不足，自动换魂守没成功（小/中魂守都没货？）", done)
+                        return
+                    log("  ✓ 魂守装好了，重试出阵")
+                    continue
                 elif st == "wounded":
-                    self.sig_done.emit(
-                        "出阵条件不满足：队伍里有角色负伤（游戏里会显示「安房(負傷中)」这种）。\n"
-                        "先去游戏里治疗，治好了再点「开始刷本」。", done)
-                    return
+                    if not cfg.get("bath_auto", True):
+                        self.sig_done.emit(
+                            "出阵条件不满足：队伍里有角色负伤，且没开「自动入浴」。\n"
+                            "先去游戏里治疗，治好了再点「开始刷本」。", done)
+                        return
+                    log("  ⚠ 有人负伤，自动放进浴槽")
+                    status("放伤员进浴槽…")
+                    put = g.bath_heal(
+                        accel_after_min=int(cfg.get("bath_accel_after", 5) or 0),
+                        accel_max=int(cfg.get("bath_accel_max", 3) or 3),
+                        stop_check=self._stopped)
+                    if put < 0:
+                        self.sig_done.emit(
+                            "负伤，但没能走到入浴界面（多半卡在编队这类界面退不出来）。\n"
+                            "日志里搜「退不出来」看卡在哪一步，处理完再点「开始刷本」。", done)
+                        return
+                    if put == 0:
+                        self.sig_done.emit(
+                            "负伤，但四个浴槽都占着（或还没解锁），等空出来再刷。", done)
+                        return
+                    log(f"  放进浴槽 {put} 个，等恢复…")
+                    status("等浴槽恢复…")
+                    if not g.bath_wait_done(stop_check=self._stopped,
+                                            timeout=6 * 3600):
+                        self.sig_done.emit("等浴槽恢复时被停止（或超时 6 小时）", done)
+                        return
+                    log("  ✓ 伤势恢复了，接着刷")
+                    # 泡完人还站在 Bath 界面。后面那套流程是「从主页点出陣」，
+                    # 在这儿一个按钮都找不到——真机 23:38 连点 4 次「可点=False」，
+                    # 被判成卡死重载，白丢 70 秒。先回主页再接着刷。
+                    status("回主页…")
+                    g._battle_list_of = None
+                    g._chapter_list_of = None
+                    if not g.to_home(stop_check=self._stopped):
+                        self.sig_done.emit(
+                            "伤势好了，但从入浴界面回不到主页，先停手", done)
+                        return
+                    continue
                 elif st == "shortage":
                     self.sig_done.emit("道具/资源不足，已停止", done)
                     return

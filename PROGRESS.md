@@ -1,7 +1,7 @@
 # にじたま 工具箱 —— 项目交接文档
 
 > 给「重新开始一个会话的 AI」看。
-> 最后更新：2026-12-08，版本 **1.8.17**
+> 最后更新：2026-12-11，版本 **1.10.0**
 > 新会话请先读完这份 + `CHANGELOG.md`，就能直接接手。
 
 ---
@@ -32,7 +32,8 @@ Python + PySide6 做界面，Playwright 通过 CDP 驱动真实 Chrome 操作游
 
 ```
 nijitama-farm/
-├── app.py           界面主程序（约 1700 行，PySide6）
+├── app.py           界面主程序（页面 + 主窗口，约 2100 行）
+├── uiwidgets.py     通用控件（卡片/开关/计划方块…约 430 行）
 ├── gamebot.py       游戏驱动（约 2000 行，Playwright + Cocos JS）
 ├── worker.py        后台线程：BotWorker / ListWorker / HomeWorker
 ├── farmcore.py      刷本核心流程（与界面解耦）
@@ -41,6 +42,9 @@ nijitama-farm/
 ├── version.py       版本号唯一来源
 ├── docwatch.py      说明文档自动留档
 ├── sessionlog.py    滚动会话日志（写 data/session.log，512KB 裁一次）
+├── weekdaylog.py    曜日任務留档（候选池 + 按游戏日的历史，写 data/weekday_history.json）
+├── build_weekday_pool.py  从游戏主数据表重新生成曜日候选池
+├── updater.py       检查更新 + 一键更新（只对打包版生效，源码版跳过）
 ├── make_icon.py     从 keyvisual.jpg 生成 app.ico
 ├── farm.py          CLI 版本（旧，保留但基本不用）
 ├── CHANGELOG.md     版本历史（每次必更新）
@@ -60,18 +64,22 @@ nijitama-farm/
 
 ---
 
-## 三、当前功能（v1.8.17）
+## 三、当前功能（v1.9.0）
 
 | 模块 | 说明 |
 |---|---|
 | 启动游戏 | CDP 9222 驱动系统 Chrome/Edge，窗口小/全屏，声音开关 |
 | 刷本 | 四个入口（净化巡历/四方山绘卷/夏日祭典/曜日任務），话和关卡从游戏里读 |
+| 一直刷 | 只勾一个关卡时出现勾选框，勾上 `runs=0` 一直打，点停止才停 |
 | 刷本计划 | 勾多关后成一行小方块（序号/次数/拖动/✕ 取消）；场次=计划总次数，跑一遍就停 |
 | 暂停 | 立刻停手，本场由游戏自己打完停在结算界面；点「继续」先结算再接着刷 |
 | 点不动自愈 | 关卡点了进不去 → 重建列表 → 重载自救（每场一次）；窗口冻结/没战场直接提示 |
-| 曜日提醒 | **每天弹窗一次**问是否刷新（不再自动静默读取）；**跨天自动清空**旧列表和勾选 |
+| 曜日自動填充 | 跨天自动按 `assets/weekday_pool.json` 填好当天的关卡并全勾上，不用点刷新；开刷前跟游戏里的实际名单核一次；界面上那一行显示 `金曜日（周五）` |
+| 曜日提醒 | 池子里没有当天数据时（游戏加了新关卡）才弹窗问是否刷新 |
+| 检查更新 | 启动 8 秒后查一次 Releases（只查打包版），有新版弹窗：稍后 / 去网页 / 一键更新；刷本中不打扰 |
+| 曜日留档 | 读到曜日关卡就按游戏日记进 `data/weekday_history.json`（留 120 天，跨天不清）；日志打一行「曜日留档：…」 |
 | 汉化适配 | 中日文双语的卡片匹配 + 序号兜底 |
-| 设置 | 窗口大小、声音、无头、GPU、清理浏览器缓存 |
+| 设置 | 窗口大小、声音、无头、GPU、清理浏览器缓存、**重启程序** |
 | 日志 | 实时日志 + 「错误日志」/「会话日志」按钮，分别打开 error.log 和 session.log |
 | 异常捕获 | 全局 excepthook + threading.excepthook，写 error.log 并弹窗 |
 | 帮助 | 内置帮助面板（首次启动弹出，可勾不再提示）|
@@ -131,6 +139,10 @@ nijitama-farm/
   这一场由游戏自己打完停在报告书；worker 挂起等恢复，恢复时先 `settle_to_list()` 把这场收尾
 - 停止优先级高于暂停：`request_stop()` 会顺手清掉 `_pause`
 - 新加任何长循环（导航、等待）都要带上 `stop_check` / `pause_check`，否则又会出现「按了没反应」
+- 1.9.1 的教训：`to_home()` 当初就没这个参数，入浴那条链
+  （`bath_heal → open_bath → to_home`）一路全是长等待，按停止还要再转半分钟才收手。
+  **凡是会被别人长流程调用的函数，签名里都留 `stop_check=None` 并往下传**，
+  别指望调用方在外面等它。
 
 ### 10. 窗口被遮挡会冻结游戏
 Chrome 在 Windows 上会检测窗口是否被完全遮挡，被挡住就当成 hidden：rAF 停止、定时器降频，
@@ -218,6 +230,28 @@ Cocos 的逻辑全挂在 rAF 上，于是一起冻住。
   （点上下箭头不该全选）；`Qt.NoContextMenu` 要同时设在 QSpinBox 和它的 `lineEdit()` 上，
   只设外层右键还有菜单
 
+### 14. 曜日任務留档（1.9.7 起）
+
+`weekdaylog.py` 干两件事，别把它当刷本流程的一部分——它只读不写游戏状态，出错全吞：
+
+- `assets/weekday_pool.json`：从游戏主数据表 `Chapter` 段抽的候选池，
+  7 天 50 条（36 常规 + 14 夏祭り）。字段 `name` = 任务名（`金曜出張任務　初級`）、
+  `field` = 战场名（`やってる感のあるデータ収集`）。
+- `data/weekday_history.json`：按游戏日（23:00 重置那套算法）归档，留 120 天。
+  同一天重复读只更新 `last_seen` / `reads`；列表变了把旧的塞进 `previous`（最多 5 份）。
+
+匹配顺序：先找「任务名 + 战场名」都一致的（`exact`），一圈扫完没有才退到只对任务名。
+**别改成先撞先返回**——同一任务名在池子里有多条（初級/中級、甲/乙），会串。
+真机验证：`実地試験中の術式の改良` 一开始被错配到 `やってる感のあるデータ収集`（都是金曜出張任務 初級）。
+
+1.9.8 起池子还兼任「每天自动填充」：`weekdaylog.pool_stages()` 按游戏日取当天名单，
+`app._maybe_remind_weekday` 直接写进 config 的 `stages` / `selected`（同时标 `source="pool"`），
+跨天不再弹窗。开刷时 `BotWorker` 看到 `source=="pool"` 会读一次真实列表替换掉，
+读不到才继续用池子的——池子过时也不会点错关。
+
+游戏加新关卡后重跑 `python build_weekday_pool.py`，池子重新生成。
+池子放在 `assets/`，打包命令里的 `--add-data "assets;assets"` 已经带上。
+
 ---
 
 ## 五、踩过的坑（别再踩）
@@ -249,9 +283,19 @@ Cocos 的逻辑全挂在 rAF 上，于是一起冻住。
 | 23 | 日志框右键菜单是白底 | QMenu 是独立弹窗，样式表里没写规则就是系统默认色；而且它的 parent 可能是空的，只挂窗口样式管不到。要给 `QMenu` 写规则 + `QApplication.setStyleSheet(QSS)` |
 | 24 | 曜日任務的列表和勾选跨天不清 | `_maybe_remind_weekday` 只弹窗、从没清过；`weekday.day` 写进去没人比对。曜日按天轮换，旧关卡点不到 → 一直撞「点不动」。跨天时清 `stages`/`selected`、`day` 置空 |
 | 25 | 勾第 2 关后计划区只显示左边一半 | `QScrollArea` 不因内部重建重算 `sizeHint`，宽度停在 228；`widgetResizable` 把两块压成 105。`_fill_plan` 里按第一排方块自己算宽度设 `setMinimumWidth`（**不能读 `chip_lay.sizeHint()`，addWidget 后还没重算**） |
+| 29 | 读别的入口（如四方山）概率性失败 | 1.8.16 只修了 `back_to_entry_menu`；`_wait_chapter_list` 和 `open_entry` 早退判断仍用 `stageState().type == 0`，游戏记着上次的 type=2 就判失败。改成看界面 + `_ensure_chapter_layer()` 退层 |
+| 31 | 确认框出现却「没反应」 | 通用确认框挂在 `Canvas/Confirm`，**不在 `Canvas/UI` 下面**，所以 `screens()` 看不到它（以前把「弹了框」误判成「点了没动」）。要用 `confirm_open()` 单独查 |
+| 32 | 按钮「按了没反应」 | 两件事：①鼠标坐标点击在入浴/确认框界面落不进去；②`press()` 直接调 handler，跳过按钮的按下/抬起状态，弹窗类按钮不吃这套。正解是 `tap_button()`：构造 `EventTouch` 调 `_onTouchBegan/_onTouchEnded` |
+| 34 | 在入浴界面停住时，回主页白等 80 秒 | `to_home()` 只认识 Home/Team/StageSelect 等，入浴/选人这类子界面全不认识，转去等「開始」按钮。现在先按全局返回键 `DownBack/BackBtn`（handler `HomeBtn`） |
+| 33 | 选人列表项的 Button 找不到 | `cc.Button` 挂在 `EnptyIcon/UIselectBtn/btn` 上，不在 `UIselectBtn` 本身 |
+| 30 | 负伤停手后卡在编队界面 | `to_home()` 的界面表里没有 `Team`，转去等「開始」按钮（编队界面没有）→ 白等 80 秒失败两次。先按 `Team/returnBtn` 退回 |
 | 28 | 进不去选关，一直「未进入战场列表」 | `back_to_entry_menu` 拿 `stageState().type` 当层数，游戏会记住上次的层（type=2），重开出陣时界面其实已在入口菜单。按 type 判断 → 多按一次 backBtn → 整个 StageSelect 被关掉 → 判失败。改成看界面：topBtns 亮着 + 没卡片 |
 | 27 | 没人受伤也报负伤、直接停手 | 1.8.14 的词表里放了裸的「負傷/受伤」，又扫整个场景，撞上「承受伤害」「「负伤」时会加快CP」这类说明文案。只认带后缀的「負傷中/受伤中」，外加「整っていません」这类整句 |
-| 26 | 角色负伤时反复重载游戏 | 弹窗「出陣の条件が整っていません / 安房(負傷中)」不匹配 `shortage_text()` 的词表（`整っていません` 是「いません」）；`start_battle` 干等 6 次 → 判卡死 → 重载。1.8.13 加 `blocked_text()` 认这句话，返回 `"wounded"` 让上层停手 |
+| 26 | 角色负伤时反复重载游戏 | 弹窗「出陣の条件が整っていません / 安房(負傷中)」不匹配 `shortage_text()` 的词表（`整っていません` 是「いません」）；`start_battle` 干等 6 次 → 判卡死 → 重载。1.8.13 加 `blocked_text()` 认这句话，返回 `"wounded"` 让上层停手 || 35 | 刚切到战场列表，「滚动全列表也没找到」，可卡就在列表里 | `is_list_at_bottom()` 读不到滚动范围（内容还没撑开，`max.y` 是 0）就当成「已经到底」，一轮收工。改成「读不到 = 还没到底」，交给 `max_steps` 兜底 |
+| 36 | 切界面那一下 `scroll_list_top()` 失败，之后只会往下滚 | JS 拿不到 scrollView 就回不了顶，`locate_card_by_scroll()` 又只会往下滚，顶部那几张永远看不见。回顶返回 False 时改用手势往下拉 6 次 |
+| 37 | 负伤后卡在编队界面，白等 80 秒 | `press(Team/returnBtn)` 只调 handler，编队界面不吃这套（连按 12 次没反应）。改成 tap_button → 坐标点击 → press → 全局返回 四档，全失败就直接认输，不再去等「開始」 |
+| 39 | 四档都「调用成功」，界面还是不动（1.9.5 挖到真凶：`Canvas/Info` 提示框挡着） | 把 `Buttons.TeamReturnBtn` 源码 dump 出来才看清：开头是 `&&` 短路，先查一个 `GV` 内部状态，不成立就整句跳过（连 SE 都不播）。按钮没坏、handler 也进去了，是游戏状态把「返回」挡掉——和第四节第 11 条「输入卡死」一个表现。现在先补 `mouse.up()`，四档仍失败就 `reload_and_home()` 重载自救（60 秒内只重载一次） |
+| 38 | 按了停止还要再转 27 秒 | `to_home()` 没 `stop_check`，`bath_heal → open_bath → to_home` 整条链不查停止标志。补上参数并往下传 |
 
 ---
 
@@ -321,7 +365,7 @@ python -m PyInstaller --noconfirm --clean --windowed --onedir `
   --collect-all playwright --add-data "assets;assets" --add-data "docs;docs" `
   --hidden-import worker --hidden-import farmcore --hidden-import gamebot `
   --hidden-import config --hidden-import paths --hidden-import version `
-  --hidden-import docwatch --hidden-import PySide6.QtSvg app.py
+  --hidden-import docwatch --hidden-import uiwidgets --hidden-import PySide6.QtSvg app.py
 
 # 清掉测试残留的 Chrome
 Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" |
@@ -359,6 +403,24 @@ Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" |
 - [ ] 战斗失败/撤退检测
 - [ ] 多套关卡配置
 - [ ] 掉落物品名映射
+- [x] **一直刷**（1.9.0 已完成，走方案 B）：只勾一个关卡时计划区出现「一直刷」勾选框，
+      勾上 `runs=0`（worker 里 0 = 无限），收尾时不写「跑满」也不留续跑记录
+- [x] **负伤自动入浴恢复**（1.9.0 已完成）：检测到角色负伤 → 自动放进浴槽 → 停手提示恢复时间
+      （泡着不能出阵，所以不能边泡边刷；治愈时间 ∝ 掉血量，实测 4% 血约 1 小时）
+      **已抓到的结构（2026-12-10）**：
+      - 入口：`mainMenu/bathBtn` → handler `BathBtn`
+      - 四个槽：`Bath/{u,d}/bathPlate` 和 `.../bathPlate copy`
+      - 槽状态：`face`(BathTouchFace) 亮 = 有人泡着，`nokori/countdown/{hr,min,sec}` 读剩余时间；
+        `SelectBtn`(KunitamaSetBtn) 亮 = 空闲可点；`quickBtn`(QQBtn) 亮 = **该槽已解锁**
+        （锁着的槽 quickBtn 是 off，别点它的 SelectBtn，会弹购买）
+      - 选人界面：`Select`，列表项 `scrollView/view/content/EnptyIcon[i]/UIselectBtn`（handler Touch，只能真点），
+        血条 `.../UIselectBtn/hpBar/{red,bar}`，**血量 = bar.width / red.width**（满血 50）
+      - 排序：`Select/sortParts/sortBtn`(SelectChangeSortType) 可切到「負傷度」
+      - 加速 `QQBtn` 要花资源，默认不用
+- [x] **魂守不足自动换魂守**（1.9.0 已完成）：出陣时魂守不够/耐久耗尽 → 自动换成可用的。
+      **已确认**：列表项 `Select/scrollView/view/content/EnptyIcon[i]/UIselectBtn/btn`；
+      `numberUp.num` = 耐久（20=小 / 50=中 / ≥100=大），`timeLimit/myNumber.num` = 所持；
+      「全員」= `Select/flagBtn`(SelectFlagBtn)，所持 >6 才用；换装不扣所持，打过一场才消耗
 
 ---
 
@@ -377,7 +439,18 @@ Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" |
    更新记录看 README 的「更新日志」表和 CHANGELOG
 5. 打包 → 两个 zip 传到 Release，**文件名带版本号**：
    - `nijitama-toolbox-vX.Y.Z-full.zip`：整个 `dist/nijitama-toolbox/`（约 86 MB，含运行环境）
-   - `nijitama-toolbox-vX.Y.Z-update.zip`：只放 exe（约 3 MB，覆盖旧 exe 即更新）
+   - `nijitama-toolbox-vX.Y.Z-update.zip`：**exe + docs/ 两份说明**（约 3.5 MB）。
+  目录结构照安装目录来：
+
+  ```
+  nijitama-toolbox.exe
+  docs/使用说明.txt
+  docs/功能说明.md
+  ```
+
+  为什么要带 `docs/`：`load_doc()` 的查找顺序是「exe 旁边 → exe 旁边的 docs/ →
+  内置 _internal/docs/」，把说明放进 update.zip 的 `docs/` 就能盖掉内置那份，
+  一键更新时文档跟着一起换。只放 exe 的话，用户更新完看到的还是旧说明。
    - 下载页提示写「第一次用下带 full 的，更新下带 update 的」，提示本身不带版本号，
      这样每次发版只换文件、不用改文案
 
@@ -385,10 +458,21 @@ Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" |
 
 ---
 
-## 十二、交接状态（2026-11-17）
+## 十二、交接状态（2026-12-10）
 
-**当前**：版本 **1.8.17**（源码已改，**未打包、未提交**；线上最新 Release 是 v1.8.15）。
-`dist/nijitama-toolbox-v1.8.14-{full,update}.zip` 就是这次传上去的那两个包。
+**当前**：版本 **1.9.10**，**未打包、未提交、未发版**；线上最新 Release 还是 v1.8.17。
+1.9.0 的包还在 `dist/` 里，但代码已经改到 1.9.10，要发版得重新打包。
+
+打包产物（2026-12-10 构建，已启动验证过能开）：
+
+| 文件 | 大小 | 说明 |
+|---|---|---|
+| `dist/nijitama-toolbox/` | 225 MB（430 个文件）| onedir 产物目录 |
+| `dist/nijitama-toolbox-v1.9.0-full.zip` | 86.2 MB | 整包，第一次用下这个 |
+| `dist/nijitama-toolbox-v1.9.0-update.zip` | 3.4 MB | 只含 exe，老用户覆盖即更新 |
+
+exe 单独是 3.8 MB（比 1.8 的 3.6 MB 略大，多了入浴/魂守那段）。
+**发版还没做**——用户只说了打包，没让传 GitHub。
 
 ⚠ **本地仓库和远端分叉了**：这台机器上 `git` 连 `github.com` 被 DNS 污染
 （解析到 `20.6.7.17` 然后 connection reset；`curl.exe` 反而能通），这次是用 GitHub API 推的。
@@ -400,7 +484,7 @@ Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" |
 - `uploads.github.com` → **只有** `20.205.243.161` 能传，`140.82.113.6` 会返回 `404 Not Found`
 - token 在凭据管理器「GitHub - https://api.github.com/pangXiongYuan」，blob 是 **UTF-8**，40 字符（`gho_` 开头）
 
-**这轮改了什么（1.6.5 → 1.8.17）**
+**这轮改了什么（1.6.5 → 1.9.1）**
 
 - 1.6.5：输入卡死自救（`release_mouse` / `frame_alive` / 点不动就重载一次）
 - 1.7.0：副本改成「入口 → 话 → 关卡」三层，**关卡列表改为从游戏里读**，配置迁到 v2
@@ -427,6 +511,35 @@ Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" |
 - 1.8.17：刷本进度落盘（`run_progress`：计划指纹 + done/target + 停止原因），
   再点开始时弹「继续 / 从头」；`BotWorker(start_done=...)` 从第几场接着跑，
   跑满/选从头/指纹不符都会清记录
+- 1.8.18：`_wait_chapter_list` / `open_entry` 也改成看界面判层（1.8.16 漏的两处），
+  新增 `_ensure_chapter_layer()` 从战场列表退一层；`to_home()` 认识 `Team`（编队）；
+  续跑的总场数改记 `_run_target`
+- 1.9.0：魂守不足自动换魂守（`blocked_reason()` 区分 `tamamori`，`equip_tamamori()` 按
+  「耐久 20=小 / 50=中 / ≥100=大」挑，所持 >6 走「全員」，否则逐个装；换装不扣所持）
+- 1.9.0：负伤自动入浴（`gamebot.bath_*`，worker 里 wounded 分支改成「入浴 → 等恢复 → 接着刷」，
+  设置页加开关和加速阈值）
+- 1.9.1：真机撞出来的三个问题一起修（选关干等、编队界面退不出来、按停止不响应）。
+  `to_home()` 补 `stop_check` 并往下传；`is_list_at_bottom()` 读不到滚动范围不再当「到底」；
+  `scroll_list_top()` 失败改用手势拉回顶部；编队返回改四档兜底（tap / click / press / 全局返回）；
+  `bath_heal()` 的失败拆成 `-1`（没进浴界面）和 `0`（没空槽），提示文案分开
+- 1.9.2：`Buttons.TeamReturnBtn` 源码是 `&&` 短路，游戏内部 `GV` 状态不成立就整句跳过
+  ——按钮没坏、handler 也进去了（`press` 返回 `TeamReturnBtn@Buttons`），是状态把返回挡掉，
+  和输入卡死同款。处理：先补 `release_mouse()`，仍失败就 `reload_and_home()` 重载自救
+- 1.9.3：`TeamGamen` 有个 `ReturnToChapter`，源码是单句 `changeGamen.Change(Gamen.X)`，
+  外面没有那层 `GV` 短路。现在退出编队先调它（第一档），重载降成第五档兜底
+- 1.9.4：`returnchapter` 真机生效，但接着卡在关卡界面——`ChapterBackBtn` 同一个毛病，
+  而根子是那条负伤提示没关掉（确认框是全屏遮罩，挡着的时候所有按钮 handler 都被短路）。
+  `to_home` 进门先关确认框，关卡返回改四档（`PushBackBtn` 打头），
+  `_dismiss_hint()` 加日志，`scene_probe()` 命中时带上节点路径
+- 1.9.5：原来负伤提示挂在 **`Canvas/Info/honbun`**，不归 `Canvas/Confirm` 管，
+  所以 1.9.4 那套「关确认框」压根没碰到它。现在 `info_open()` / `close_info()`
+  用 `InfoGamen.CloseBtn()` 关（真机一次就关），`_dismiss_hint` 进门先查 Info 框
+- 1.9.6：泡完澡 worker 直接接着刷，人还在 Bath 界面，出陣按钮不存在 →
+  连点 4 次「可点=False」被判卡死重载，白丢 70 秒。现在泡完先 `to_home()` 并清界面缓存
+- 1.9.7：新增 `weekdaylog.py` —— 曜日候选池（`assets/weekday_pool.json`，从游戏主数据表
+  `Chapter` 段抽的 50 条）+ 按游戏日的历史（`data/weekday_history.json`，留 120 天）。
+  挂在 `ListWorker` 读列表和 `BotWorker` 开刷两处，日志打一行「曜日留档：…」。
+  另有 `build_weekday_pool.py`，游戏加关卡后重跑即可更新池子
 - 顺手修掉的坑：#18 输入卡死、#19 `firstMenuBtn` 是回主菜单、#20 汉化后硬编码标题对不上、
   #21 列表选中会自动滚动、#22 worker 里漏 import、#23 QMenu 白底、#24 曜日跨天不清、
   #25 计划区宽度不跟着长、#26 负伤弹窗被当成卡死；
@@ -437,11 +550,23 @@ Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" |
 `启动源码版（免打包）.lnk`。两个指向的 `pythonw.exe` 在 2026-11-17 换成了
 `E:\Apps\Python313\pythonw.exe`（原来指商店版，卸掉后点不开）。**不要**用 `dist/` 里的 exe 试新界面。
 
-**下一轮接着做**：等他拿 1.8.14 再试一次负伤场景。如果日志出现「⚠ 出阵被拦下」就说明对了；
-如果还是三次全空，末尾那行 `!! 出阵一直没开打，界面文字：…` 就是弹窗的真实文案与节点名，
-照着它改 `blocked_text()` 的词表或解析方式。
-1.8.11 那条跨天清空得等真的过了 23:00 才看得到，想现在验就把
-`data/config.json` 里 `entries.weekday.day` 改成昨天的日期再重启。
+**下一轮接着做**
+
+1. **1.9.1 的三处修复要真机再跑一遍**（1.9.0 那晚只跑到第 2 场就撞墙停了）：
+   - 选关：进战场列表后第一遍定位就该点中，不该再出现「滚动全列表也没找到」
+   - 负伤：`⚠ 有人负伤，自动放进浴槽` → `编队界面退出了（tap / click / press / back）` →
+     放人 → 剩 >5 分钟用 1 个道具治好 → `✓ 伤势恢复了，接着刷`
+   - 停止：刷着的时候点停止，1 秒内该收手（以前会再转 27 秒）
+2. **1.9.0 剩两个功能还没真机验证**：
+   - 魂守不足：日志该出现 `⚠ 魂守数量不足，自动换魂守` → `挑了中魂守（耐久 50，所持 N）` →
+     `用了「全員」一键装备` → `✓ 魂守装好了，重试出阵`
+   - 一直刷：只勾一关 → 勾「一直刷」→ 日志里场次是 `done/(done+1)` 那种无限计
+3. **发版**（用户要才做）：按第十一节流程，tag `v1.9.1`，重新打包再传两个 zip
+   —— `dist/` 里现成的 v1.9.0 包不含 1.9.1 的修复，别直接传
+4. 待办见第十节，用户没提就别开工
+
+**验证手段提醒**：`gamebot` 的 `tap_button()` 是唯一能把弹窗按钮按下去的方式（触摸回调），
+坐标点击在入浴/确认框界面不生效；确认框在 `Canvas/Confirm`，不在 `Canvas/UI`。
 
 **最近几版做了什么**
 
@@ -477,6 +602,19 @@ Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" |
 | 1.8.15 | 负伤关键词收紧成「負傷中/受伤中」，不再命中说明文字里的「受伤」 |
 | 1.8.16 | 进不去选关：层数判断改看界面（topBtns + 卡片），不再信 stageState().type |
 | 1.8.17 | 刷本进度落盘，中途停掉可接着刷（开始前问「继续 / 从头」）|
+| 1.8.18 | 读别的入口概率性失败（层数判断还有两处看 type）、负伤后卡编队界面 |
+| 1.9.0 | 负伤自动入浴（含加速）、魂守不足自动换、单关一直刷、设置页加「重启程序」|
+| 1.9.1 | 1.9.0 真机撞出的三个问题：选关干等 35 秒、编队界面退不出来、按停止不响应 |
+| 1.9.2 | 编队返回被游戏内部状态短路挡掉时，先补 mouse.up，再退回重载页面自救 |
+| 1.9.3 | 退出编队先调 `TeamGamen.ReturnToChapter`（游戏自己的单句切换），重载降为最后兜底 |
+| 1.9.4 | 提示框先关再导航；关卡返回键四档（`PushBackBtn` 打头）；提示语命中带节点路径 |
+| 1.9.5 | 认出负伤提示挂在 `Canvas/Info`（不是 Confirm），`InfoGamen.CloseBtn()` 一次关 |
+| 1.9.6 | 泡完澡先回主页再接着刷，不再空点出陣、误判卡死重载 |
+| 1.9.7 | 曜日任務留档：候选池（50 条）+ 按游戏日的历史文件，日志多一行 |
+| 1.9.8 | 曜日任務按池子自动填好当天关卡（不用点刷新）；滚动条改黑底白条 |
+| 1.9.9 | 「话」下拉框和「副本」对齐；曜日任務那行显示星期几；滚动条再短一点 |
+| 1.9.10 | 副本 / 话 / 关卡三行左对齐，两个读取按钮等宽，内容框右边界对齐 |
+| 1.10.0 | 检查更新 + 一键更新（失败自动转 Releases 下载）；滚动条再收短 |
 
 **环境**：CPython **3.13.17**（`E:\Apps\Python313\python.exe`）、PySide6 6.12.0、
 playwright 1.64.1、PyInstaller 6.22.3。原商店版 Python 3.11.9 已于 2026-11-17 卸载，

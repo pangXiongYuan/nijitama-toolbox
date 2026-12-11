@@ -28,6 +28,8 @@ assets/banner.png
 # ---- 编辑器 / 系统 ----
 .vscode/
 .idea/
+# 本地快捷方式（启动源码版那种）
+*.lnk
 Thumbs.db
 desktop.ini
 .DS_Store

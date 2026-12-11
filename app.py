@@ -12,11 +12,13 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 
-from PySide6.QtCore import QByteArray, QRectF, QSize, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import (QColor, QFont, QIcon, QLinearGradient, QPainter,
-                           QPainterPath, QPixmap, QTextCursor)
+from PySide6.QtCore import (QByteArray, QRectF, QSize, Qt, QThread, QTimer, QUrl,
+                            Signal)
+from PySide6.QtGui import (QColor, QDesktopServices, QFont, QIcon, QLinearGradient,
+                           QPainter, QPainterPath, QPixmap, QTextCursor)
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFrame, QHBoxLayout,
@@ -31,12 +33,15 @@ import config
 import gamebot
 import paths
 import sessionlog
+import updater
+import weekdaylog
 from version import APP_NAME, VERSION
 
 HERE = paths.HERE
-ASSETS = paths.ASSETS_DIR
+from uiwidgets import (ASSETS, CDP_PORT, svg_pixmap, icon, ConnProbe, ToggleSwitch,
+                        CheckList, ChipSpinBox, PlanChip, Card, Accordion, Banner)
+
 GAME_URL = "https://nijitama.app/switchSession/tamacolle"
-CDP_PORT = 9222
 
 # 副本入口（显示名 / 内部键）都在 gamebot.ENTRIES 里，界面只读那张表
 ENTRIES = gamebot.ENTRIES
@@ -49,34 +54,6 @@ WINDOW_PRESETS = [
 
 # 浏览器自身的标题栏+地址栏大约占这么高（实测 92px）
 CHROME_UI_H = 92
-
-_ICON_CACHE = {}
-
-
-def svg_pixmap(name: str, size: int = 20, color: str = "#c9cdd4") -> QPixmap:
-    key = (name, size, color)
-    if key in _ICON_CACHE:
-        return _ICON_CACHE[key]
-    p = ASSETS / "icons" / f"{name}.svg"
-    pm = QPixmap(size, size)
-    pm.fill(Qt.transparent)
-    if p.exists():
-        try:
-            data = p.read_text(encoding="utf-8").replace("#c9cdd4", color)
-            r = QSvgRenderer(QByteArray(data.encode("utf-8")))
-            painter = QPainter(pm)
-            painter.setRenderHint(QPainter.Antialiasing)
-            r.render(painter, QRectF(0, 0, size, size))
-            painter.end()
-        except Exception:
-            pass
-    _ICON_CACHE[key] = pm
-    return pm
-
-
-def icon(name: str) -> QIcon:
-    return QIcon(svg_pixmap(name, 20))
-
 
 def game_day(offset_hours: int = 1) -> str:
     """
@@ -108,383 +85,6 @@ def cdp_alive(port=CDP_PORT) -> bool:
             return bool(data.get("webSocketDebuggerUrl"))
     except Exception:
         return False
-
-
-class ConnProbe(QThread):
-    """
-    后台探测游戏窗口端口。
-    本机连 9222 单次要 60ms 左右，放在 UI 线程里每 3 秒顿一下，
-    所以丢到后台线程，结果用信号回传。
-    """
-    sig_result = Signal(bool)
-
-    def __init__(self, port=CDP_PORT, parent=None):
-        super().__init__(parent)
-        self.port = port
-
-    def run(self):
-        try:
-            self.sig_result.emit(cdp_port_open(self.port))
-        except Exception:
-            self.sig_result.emit(False)
-
-
-class ToggleSwitch(QWidget):
-    toggled = Signal(bool)
-
-    def __init__(self, checked=False, parent=None):
-        super().__init__(parent)
-        self._on = bool(checked)
-        self.setFixedSize(46, 26)
-        self.setCursor(Qt.PointingHandCursor)
-
-    def isChecked(self):
-        return self._on
-
-    def setChecked(self, v):
-        if self._on != bool(v):
-            self._on = bool(v)
-            self.update()
-
-    def mousePressEvent(self, e):
-        self._on = not self._on
-        self.update()
-        self.toggled.emit(self._on)
-
-    def paintEvent(self, e):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        r = self.rect().adjusted(1, 1, -1, -1)
-        radius = r.height() / 2
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor("#4d7cff") if self._on else QColor("#3a3d44"))
-        p.drawRoundedRect(r, radius, radius)
-        d = r.height() - 6
-        x = r.right() - d - 3 if self._on else r.left() + 3
-        p.setBrush(QColor("#ffffff"))
-        p.drawEllipse(QRectF(x, r.top() + 3, d, d))
-
-
-class CheckList(QListWidget):
-    """
-    点整行就能勾选的列表。
-    自己处理按下事件、不交给父类：父类会把点击变成「选中」，
-    选中又会让 Qt 自动把该项滚到完整可见（点最后一行时列表就跳）。
-    """
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
-        self.setFocusPolicy(Qt.NoFocus)
-        self.setUniformItemSizes(True)
-
-    def mousePressEvent(self, e):
-        idx = self.indexAt(e.pos())
-        if idx.isValid():
-            it = self.item(idx.row())
-            if it is not None and (it.flags() & Qt.ItemIsUserCheckable):
-                it.setCheckState(Qt.Unchecked if it.checkState() == Qt.Checked
-                                 else Qt.Checked)
-                return              # 不调父类：没有选中，就不会自动滚动
-        super().mousePressEvent(e)
-
-
-class ChipSpinBox(QSpinBox):
-    """
-    计划方块里的次数框。
-    - 点进去就全选数字：QSpinBox 默认把光标放在点到的位置，经常落在数字前面，
-      敲一个数字就变成「新数字 + 旧数字」，得先自己挪光标
-    - 关掉右键菜单：这里只有复制/粘贴/全选这类标准项，用不上
-    """
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setContextMenuPolicy(Qt.NoContextMenu)
-        le = self.lineEdit()
-        if le is not None:
-            le.setContextMenuPolicy(Qt.NoContextMenu)
-
-    def focusInEvent(self, e):
-        super().focusInEvent(e)
-        QTimer.singleShot(0, self.selectAll)   # 等光标落定再全选，不然会被随后的定位覆盖
-
-    def mousePressEvent(self, e):
-        super().mousePressEvent(e)
-        le = self.lineEdit()
-        if (e.button() == Qt.LeftButton and le is not None
-                and le.geometry().contains(e.position().toPoint())):
-            self.selectAll()
-
-
-class PlanChip(QFrame):
-    """
-    刷本计划里的一个方块：序号 + 关卡名 + 次数 + 取消。
-    没走 Qt 的拖放框架：自己看按下/移动/抬起，松手时把全局坐标交给上层算落在哪个方块上，
-    这两个方块的位置直接对调（不是插入挪位），这样次数框一定跟着关卡走，
-    也不会出现模型被删两次的问题。
-    """
-
-    moved = Signal(int, object)        # 自己是第几个, 松手时的全局坐标
-    dragging = Signal(int, object)     # 拖的过程中，随时报自己在哪
-    removed = Signal(int)              # 自己是第几个
-    timesChanged = Signal(str, int)    # 关卡键, 新次数
-
-    def __init__(self, index, stage, times, draggable=True, parent=None):
-        super().__init__(parent)
-        self.setObjectName("Chip")
-        self.index = index
-        self.key = config.ckey(stage)
-        self._draggable = draggable
-        self._press = None
-        self._moved = False
-        self._hint = False
-        self.setCursor(Qt.OpenHandCursor if draggable else Qt.ArrowCursor)
-
-        self.setFixedHeight(28)
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(8, 3, 6, 3)
-        lay.setSpacing(6)
-
-        no = QLabel(str(index + 1))
-        no.setObjectName("ChipNo")
-        no.setFixedWidth(14)
-        no.setAlignment(Qt.AlignCenter)
-
-        name = QLabel(stage.get("title", ""))
-        name.setObjectName("ChipName")
-        name.setMaximumWidth(104)
-        if stage.get("sub"):
-            name.setToolTip("%s / %s" % (stage.get("title", ""), stage.get("sub")))
-
-        self.spin = ChipSpinBox()
-        self.spin.setObjectName("ChipSpin")
-        self.spin.setRange(1, 999)
-        self.spin.setValue(max(1, int(times)))
-        self.spin.setFixedWidth(46)
-        self.spin.setFixedHeight(20)
-        self.spin.setAlignment(Qt.AlignCenter)
-        self.spin.valueChanged.connect(lambda v: self.timesChanged.emit(self.key, v))
-
-        x = QPushButton("✕")
-        x.setObjectName("ChipX")
-        x.setFixedSize(18, 18)
-        x.setToolTip("取消这一关")
-        x.clicked.connect(lambda: self.removed.emit(self.index))
-
-        lay.addWidget(no)
-        lay.addWidget(name)
-        lay.addWidget(self.spin)
-        lay.addWidget(x)
-
-    def set_hint(self, on: bool):
-        """拖动时高亮「会插到这里」的方块"""
-        if self._hint == on:
-            return
-        self._hint = on
-        self.setObjectName("ChipDrop" if on else "Chip")
-        self.style().unpolish(self)
-        self.style().polish(self)
-
-    def mousePressEvent(self, e):
-        if e.button() == Qt.LeftButton and self._draggable:
-            self._press = e.position().toPoint()
-            self._moved = False
-            self.setCursor(Qt.ClosedHandCursor)
-        super().mousePressEvent(e)
-
-    def mouseMoveEvent(self, e):
-        if self._press is not None:
-            if (e.position().toPoint() - self._press).manhattanLength() > 8:
-                self._moved = True
-            if self._moved:
-                self.dragging.emit(self.index,
-                                   self.mapToGlobal(e.position().toPoint()))
-        super().mouseMoveEvent(e)
-
-    def mouseReleaseEvent(self, e):
-        if self._press is not None:
-            self.setCursor(Qt.OpenHandCursor if self._draggable else Qt.ArrowCursor)
-            if self._moved:
-                self.moved.emit(self.index,
-                                self.mapToGlobal(e.position().toPoint()))
-            self._press = None
-        super().mouseReleaseEvent(e)
-
-
-class Card(QFrame):
-    clicked = Signal()
-
-    def __init__(self, icon_name: str, title: str, subtitle: str = "",
-                 parent=None, clickable: bool = False):
-        super().__init__(parent)
-        self.setObjectName("Card")
-        self._clickable = clickable
-        if clickable:
-            self.setCursor(Qt.PointingHandCursor)
-            self.setStyleSheet("QFrame#Card:hover { background: #2a2d33; }")
-
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(16, 14, 16, 14)
-        lay.setSpacing(14)
-
-        self.ico = QLabel()
-        self.ico.setPixmap(svg_pixmap(icon_name, 22))
-        self.ico.setFixedSize(26, 26)
-        self.ico.setAlignment(Qt.AlignCenter)
-        lay.addWidget(self.ico)
-
-        col = QVBoxLayout()
-        col.setSpacing(3)
-        self.lbl_title = QLabel(title)
-        self.lbl_title.setObjectName("CardTitle")
-        col.addWidget(self.lbl_title)
-        self.lbl_sub = QLabel(subtitle)
-        self.lbl_sub.setObjectName("CardSub")
-        self.lbl_sub.setWordWrap(True)
-        if subtitle:
-            col.addWidget(self.lbl_sub)
-        lay.addLayout(col, 1)
-
-        self.right = QHBoxLayout()
-        self.right.setSpacing(8)
-        lay.addLayout(self.right)
-
-    def mousePressEvent(self, e):
-        if self._clickable:
-            self.clicked.emit()
-        super().mousePressEvent(e)
-
-    def add_right(self, w):
-        self.right.addWidget(w)
-        return w
-
-
-class Accordion(QFrame):
-    """可点击展开/收起的卡片"""
-
-    def __init__(self, icon_name: str, title: str, parent=None):
-        super().__init__(parent)
-        self.setObjectName("Card")
-        self._open = False
-
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(0)
-
-        # 头部（可点击）
-        self.head = QWidget()
-        self.head.setCursor(Qt.PointingHandCursor)
-        hl = QHBoxLayout(self.head)
-        hl.setContentsMargins(16, 14, 16, 14)
-        hl.setSpacing(14)
-
-        ic = QLabel()
-        ic.setPixmap(svg_pixmap(icon_name, 22))
-        ic.setFixedSize(26, 26)
-        ic.setAlignment(Qt.AlignCenter)
-        hl.addWidget(ic)
-
-        self.title = QLabel(title)
-        self.title.setObjectName("CardTitle")
-        hl.addWidget(self.title)
-        hl.addStretch(1)
-
-        self.chev = QLabel()
-        self.chev.setPixmap(svg_pixmap("chevron-down", 18))
-        self.chev.setFixedSize(20, 20)
-        hl.addWidget(self.chev)
-
-        outer.addWidget(self.head)
-
-        # 内容区
-        self.body = QWidget()
-        bl = QVBoxLayout(self.body)
-        bl.setContentsMargins(56, 0, 16, 16)
-        bl.setSpacing(10)
-        self.body_layout = bl
-        self.body.setVisible(False)
-        outer.addWidget(self.body)
-
-        self.head.mousePressEvent = self._toggle
-
-    def _toggle(self, e):
-        self.set_open(not self._open)
-
-    def set_open(self, v: bool):
-        self._open = bool(v)
-        self.body.setVisible(self._open)
-        # 箭头旋转用不同图标代替
-        self.chev.setPixmap(svg_pixmap("chevron-down" if self._open else "chevron-down", 18))
-        self.chev.setStyleSheet("" if not self._open else "margin-top:-2px;")
-
-
-    def add_layout(self, lay):
-        self.body_layout.addLayout(lay)
-        return lay
-
-
-class Banner(QFrame):
-    """顶部横幅：优先用 assets/banner.png 做背景，没有就退回渐变"""
-
-    def __init__(self, title: str, subtitle: str, parent=None):
-        super().__init__(parent)
-        self.setObjectName("Banner")
-        self.setMinimumHeight(186)
-        self._title = title
-        self._sub = subtitle
-        self._pix = None
-        p = ASSETS / "banner.png"
-        if p.exists():
-            pm = QPixmap(str(p))
-            if not pm.isNull():
-                self._pix = pm
-
-    def paintEvent(self, e):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        p.setRenderHint(QPainter.SmoothPixmapTransform)
-
-        r = self.rect()
-        path = QPainterPath()
-        path.addRoundedRect(QRectF(r), 12, 12)
-        p.setClipPath(path)
-
-        if self._pix is not None:
-            # 等比铺满（超出裁掉），人物不变形
-            scaled = self._pix.scaled(r.size(), Qt.KeepAspectRatioByExpanding,
-                                      Qt.SmoothTransformation)
-            dx = (r.width() - scaled.width()) // 2
-            dy = (r.height() - scaled.height()) // 2
-            p.drawPixmap(dx, dy, scaled)
-            # 左侧压暗，标题才看得清
-            ov = QLinearGradient(0, 0, r.width() * 0.75, 0)
-            ov.setColorAt(0.0, QColor(0, 0, 0, 170))
-            ov.setColorAt(0.45, QColor(0, 0, 0, 95))
-            ov.setColorAt(1.0, QColor(0, 0, 0, 0))
-            p.fillRect(r, ov)
-        else:
-            g = QLinearGradient(0, 0, r.width(), r.height())
-            g.setColorAt(0.0, QColor("#2b3f6b"))
-            g.setColorAt(0.55, QColor("#3a2f56"))
-            g.setColorAt(1.0, QColor("#5b3a52"))
-            p.fillRect(r, g)
-
-        f = QFont(); f.setPointSize(20); f.setBold(True)
-        p.setFont(f)
-        ty = r.height() * 0.44
-        p.setPen(QColor(0, 0, 0, 130))
-        p.drawText(QRectF(30, ty - 15, r.width() - 60, 40),
-                   Qt.AlignLeft | Qt.AlignVCenter, self._title)
-        p.setPen(QColor("#ffffff"))
-        p.drawText(QRectF(28, ty - 17, r.width() - 60, 40),
-                   Qt.AlignLeft | Qt.AlignVCenter, self._title)
-
-        if self._sub:
-            f2 = QFont(); f2.setPointSize(10)
-            p.setFont(f2)
-            p.setPen(QColor("#e8ecf5"))
-            p.drawText(QRectF(29, ty + 22, r.width() - 60, 30),
-                       Qt.AlignLeft | Qt.AlignTop, self._sub)
 
 
 QSS = """
@@ -611,6 +211,18 @@ QDialog QLabel { color: #d7dae0; }
 QFrame#SuppressBox {
   background: #262a31; border: 1px solid #3a414d; border-radius: 8px;
 }
+QCheckBox#LoopCk {
+  color: #9fc0ff; font-size: 15px; font-weight: 600; spacing: 10px; padding: 4px 10px;
+  border: 1px solid #3a4a6b; border-radius: 8px; background: #202634;
+}
+QCheckBox#LoopCk:hover { border-color: #5b8bff; color: #cfe0ff; }
+QCheckBox#LoopCk::indicator {
+  width: 20px; height: 20px; border: 2px solid #6b7688;
+  border-radius: 5px; background: #1b1c1f;
+}
+QCheckBox#LoopCk::indicator:checked {
+  background: #4d7cff; border-color: #4d7cff; image: none;
+}
 QCheckBox#SuppressCk { color: #eef1f5; font-size: 15px; spacing: 10px; padding: 2px; }
 QCheckBox#SuppressCk::indicator {
   width: 20px; height: 20px; border: 2px solid #6b7688;
@@ -632,9 +244,15 @@ QTabBar::tab {
 }
 QTabBar::tab:selected { background: #2b2f36; color: #ffffff; }
 QTabBar::tab:hover { color: #e8eaee; }
-QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
-QScrollBar::handle:vertical { background: #3a3e46; border-radius: 5px; min-height: 30px; }
-QScrollBar::add-line, QScrollBar::sub-line { height: 0; }
+QScrollBar:vertical { background: #14161a; width: 8px; margin: 12px 2px; border-radius: 4px; }
+QScrollBar::handle:vertical { background: #e8eaee; border-radius: 4px; min-height: 24px; }
+QScrollBar::handle:vertical:hover { background: #ffffff; }
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+QScrollBar:horizontal { background: #14161a; height: 8px; margin: 2px 12px; border-radius: 4px; }
+QScrollBar::handle:horizontal { background: #e8eaee; border-radius: 4px; min-width: 24px; }
+QScrollBar::handle:horizontal:hover { background: #ffffff; }
+QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }
+QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 """
 
 # 图标路径要用绝对路径：打包后程序所在目录会变
@@ -802,6 +420,56 @@ class DarkMsg(QDialog):
                        ok_text=ok_text, cancel_text=cancel_text).exec() == QDialog.Accepted
 
 
+class UpdateMsg(QDialog):
+    """
+    更新提示：稍后 / 去 Releases 下载 / 立即更新。
+    关掉窗口 = 稍后；choice 1 = 立即更新，2 = 去网页。
+    """
+
+    def __init__(self, parent, title, text, can_auto=True):
+        super().__init__(parent)
+        self.choice = 0
+        self.setWindowTitle(title)
+        self.setModal(True)
+        self.setMinimumWidth(480)
+        self.setStyleSheet(QSS)
+
+        v = QVBoxLayout(self)
+        v.setContentsMargins(20, 18, 20, 16)
+        v.setSpacing(14)
+
+        head = QLabel(title)
+        head.setStyleSheet("color:#f0f2f5; font-size:17px; font-weight:600;")
+        v.addWidget(head)
+
+        body = QLabel(text)
+        body.setWordWrap(True)
+        body.setStyleSheet("color:#b9bec7; font-size:14.5px; line-height:150%;")
+        v.addWidget(body)
+
+        row = QHBoxLayout()
+        row.addStretch(1)
+        later = QPushButton("稍后")
+        later.setObjectName("Ghost")
+        later.clicked.connect(self.reject)
+        row.addWidget(later)
+        web = QPushButton("去 Releases 下载")
+        web.setObjectName("Ghost")
+        web.clicked.connect(lambda: self._pick(2))
+        row.addWidget(web)
+        if can_auto:
+            ok = QPushButton("立即更新")
+            ok.setObjectName("Primary")
+            ok.setDefault(True)
+            ok.clicked.connect(lambda: self._pick(1))
+            row.addWidget(ok)
+        v.addLayout(row)
+
+    def _pick(self, n):
+        self.choice = n
+        self.accept()
+
+
 class HelpOverlay(QWidget):
     """
     内置帮助面板：盖在主窗口上面，不另开窗口。
@@ -894,6 +562,10 @@ class HelpOverlay(QWidget):
 
 
 class MainWindow(QMainWindow):
+    # 更新检查在后台线程跑，结果用信号送回主线程
+    update_found = Signal(dict)
+    update_done = Signal(bool, str)
+
     def __init__(self):
         super().__init__()
         self.cfg = config.load()
@@ -947,6 +619,12 @@ class MainWindow(QMainWindow):
             self.doctimer.start(3 * 60 * 1000)
         except Exception as e:
             self.append_log(f"!!! 文档备份不可用：{e}")
+
+        # 更新检查：后台线程跑、结果用信号回主线程；顺手清掉上次更新留下的残渣
+        self.update_found.connect(self._on_update_found)
+        self.update_done.connect(self._on_update_done)
+        updater.cleanup_leftovers()
+        QTimer.singleShot(8000, self._check_update)
 
         # 每天提醒一次：曜日任務还没读（不再自动静默读取）
         QTimer.singleShot(2000, self._maybe_remind_weekday)
@@ -1221,23 +899,31 @@ class MainWindow(QMainWindow):
         _idx = self.cb_type.findData(self.cfg.get("entry", "junreki"))
         self.cb_type.setCurrentIndex(_idx if _idx >= 0 else 0)
         self.cb_type.currentIndexChanged.connect(self._on_type_changed)
-        row0.addWidget(QLabel("副本")); row0.addWidget(self.cb_type)
+        self.lbl_copy = QLabel("副本")
+        self.lbl_copy.setFixedWidth(44)     # 和下面「话」等宽，两个下拉框才能左边界对齐
+        row0.addWidget(self.lbl_copy); row0.addWidget(self.cb_type)
         row0.addStretch(1)
         col.addLayout(row0)
 
         # 话：只有分话的副本才有这一层
         rowc = QHBoxLayout()
         self.lbl_chapter = QLabel("话")
+        self.lbl_chapter.setFixedWidth(44)  # 和「副本」同宽
         self.cb_chapter = QComboBox()
-        self.cb_chapter.setMinimumWidth(220)
-        self.cb_chapter.setMaximumWidth(420)
+        self.cb_chapter.setMinimumWidth(420)   # 和关卡列表同宽（最小/最大都一样），窄窗口也不跑偏
+        self.cb_chapter.setMaximumWidth(600)   # 和下面关卡列表同宽，两行右边界才对得齐
         self.cb_chapter.currentIndexChanged.connect(self._on_chapter_changed)
         self.btn_read_chapters = QPushButton("读取话列表")
         self.btn_read_chapters.setObjectName("Ghost")
+        self.btn_read_chapters.setFixedWidth(96)   # 和「读取关卡」同宽
         self.btn_read_chapters.clicked.connect(self.read_chapters_list)
+        # 曜日任務没有「话」这一层，那一行空着浪费，放个「金曜日（周五）」
+        self.lbl_weekday = QLabel("")
+        self.lbl_weekday.setObjectName("Hint")
         rowc.addWidget(self.lbl_chapter)
         rowc.addWidget(self.cb_chapter, 1)
         rowc.addWidget(self.btn_read_chapters)
+        rowc.addWidget(self.lbl_weekday)
         col.addLayout(rowc)
 
         # 关卡：可勾多关，按列表顺序轮着刷
@@ -1250,11 +936,12 @@ class MainWindow(QMainWindow):
         self.lst_stages.itemChanged.connect(self._on_stage_item_changed)
         self.btn_read_stages = QPushButton("读取关卡")
         self.btn_read_stages.setObjectName("Ghost")
+        self.btn_read_stages.setFixedWidth(96)   # 和「读取话列表」同宽，右边界对齐
         self.btn_read_stages.clicked.connect(self.read_stages_list)
         self.lbl_stage_tag = QLabel("关卡")
+        self.lbl_stage_tag.setFixedWidth(44)     # 和「副本」「话」等宽，三行的左边界才齐
         row1.addWidget(self.lbl_stage_tag)
-        row1.addWidget(self.lst_stages)
-        row1.insertSpacing(2, 100)   # 列表窄了 100px，这里补回来，右边「读取关卡」位置不变
+        row1.addWidget(self.lst_stages, 1)
         row1.addWidget(self.btn_read_stages)
         col.addLayout(row1)
 
@@ -1297,6 +984,16 @@ class MainWindow(QMainWindow):
         v.addWidget(c3)
 
         ctl = QHBoxLayout()
+        # 只勾一个关卡时出现：勾上一就不数场次，一直打这一关
+        self.ck_loop = QCheckBox("一直刷")
+        self.ck_loop.setObjectName("LoopCk")
+        self.ck_loop.setToolTip(
+            "只勾一个关卡时可用。勾上就不数场次，一直打这一关，直到点「停止」。\n"
+            "负伤、魂守不足这些还是会照常停下来处理。")
+        self.ck_loop.setVisible(False)
+        self.ck_loop.toggled.connect(lambda _v: self._refresh_plan_text())
+        ctl.addWidget(self.ck_loop)
+        ctl.addSpacing(10)
         self.btn_start = QPushButton("开始刷本")
         self.btn_start.setObjectName("Primary")
         self.btn_start.setMinimumHeight(38)
@@ -1390,6 +1087,35 @@ class MainWindow(QMainWindow):
         corder.add_right(self.cb_order)
         v.addWidget(corder)
 
+        cbath = Card("circle-dot", "负伤自动入浴")
+        self.sw_bath = ToggleSwitch(bool(self.cfg.get("bath_auto", True)))
+        self.sw_bath.setToolTip(
+            "检测到角色负伤时，自动把伤员放进浴槽恢复，泡好了接着刷\n"
+            "泡着的时候不能出阵，所以等待期间刷本会停在那")
+        cbath.add_right(self.sw_bath)
+        v.addWidget(cbath)
+
+        caccel = Card("circle-dot", "入浴加速阈值")
+        self.sp_bath_accel = QSpinBox()
+        self.sp_bath_accel.setRange(0, 600)
+        self.sp_bath_accel.setValue(int(self.cfg.get("bath_accel_after", 5) or 0))
+        self.sp_bath_accel.setFixedWidth(90)
+        self.sp_bath_accel.setSuffix(" 分")
+        self.sp_bath_accel.setToolTip(
+            "剩余时间超过这个分钟数，就用 1 个道具把角色直接治好（默认 5 分钟）；\n"
+            "填 0 = 不用加速，让它自然泡")
+        caccel.add_right(self.sp_bath_accel)
+        v.addWidget(caccel)
+
+        cupd = Card("circle-dot", "启动时检查更新")
+        self.sw_update = ToggleSwitch(bool(self.cfg.get("check_update", True)))
+        self.sw_update.setToolTip(
+            "打包版才有用：发现新版本弹窗，可以一键更新\n"
+            "只换主程序和说明文档，不动运行库\n"
+            "源码版（pythonw app.py）不检查，免得把自己换掉")
+        cupd.add_right(self.sw_update)
+        v.addWidget(cupd)
+
         # 清理浏览器缓存（AI 模型、语言包、崩溃日志等占空间的东西）
         self.card_clean = Card("power", "清理浏览器缓存")
         self.lbl_cache = QLabel("")
@@ -1405,7 +1131,13 @@ class MainWindow(QMainWindow):
         save = QPushButton("保存设置")
         save.setObjectName("Primary")
         save.clicked.connect(self.save_settings)
-        row = QHBoxLayout(); row.addWidget(save); row.addStretch(1)
+        self.btn_restart = QPushButton("重启程序")
+        self.btn_restart.setObjectName("Ghost")
+        self.btn_restart.setToolTip(
+            "先保存设置，再把自己关掉重开。\n"
+            "源码版改完代码不用手动关窗口再双击，点这个就行。")
+        self.btn_restart.clicked.connect(self.restart_app)
+        row = QHBoxLayout(); row.addWidget(save); row.addWidget(self.btn_restart); row.addStretch(1)
         v.addLayout(row)
         v.addStretch(1)
         return w
@@ -1485,6 +1217,13 @@ class MainWindow(QMainWindow):
         for w in (self.lbl_chapter, self.cb_chapter, self.btn_read_chapters):
             w.setVisible(need)
         self.btn_read_stages.setText("读取关卡" if need else "读取曜日关卡")
+        if need:
+            self.lbl_weekday.setVisible(False)
+        else:
+            no = weekdaylog.day_no_now()
+            self.lbl_weekday.setText("%s（%s）" % (weekdaylog.day_jp(no),
+                                                   weekdaylog.day_name(no)))
+            self.lbl_weekday.setVisible(True)
 
     def _fill_chapters(self):
         """用缓存的话列表填下拉框（不用内置、不联网）"""
@@ -1563,9 +1302,15 @@ class MainWindow(QMainWindow):
         config.set_entry_selected(self.cfg, self._entry_key(), list(sel))
         config.save(self.cfg)
 
+    def _refresh_plan_text(self):
+        self.lbl_pick.setText(self._plan_text(self._ordered_selected()))
+
     def _plan_text(self, sel) -> str:
         if not sel:
             return "还没勾关卡（点关卡就能勾上，可以勾多关）"
+        if len(sel) == 1 and getattr(self, "ck_loop", None) is not None \
+                and self.ck_loop.isChecked():
+            return "1 关 · 一直刷（不数场次，点「停止」才停）"
         total = sum(s["times"] for s in sel)
         if len(sel) == 1:
             return "1 关 · %d 场（%s ×%d）" % (total, sel[0]["title"], sel[0]["times"])
@@ -1613,6 +1358,10 @@ class MainWindow(QMainWindow):
             self.plan_scroll.setToolTip(
                 "顺序跟关卡列表走，去【设置】里切回「按勾选先后」才能拖"
                 if locked else "按住方块拖到另一关上，两关直接对调序号，✕ 取消这一关")
+            single = len(sel) == 1
+            self.ck_loop.setVisible(single)
+            if not single and self.ck_loop.isChecked():
+                self.ck_loop.setChecked(False)      # 多选时强制取消
             self.lbl_pick.setText(self._plan_text(sel))
         finally:
             self._plan_fill = False
@@ -1889,9 +1638,33 @@ class MainWindow(QMainWindow):
         if self.worker and self.worker.isRunning():
             return                      # 正在刷本，别打扰（也先别清界面）
 
-        # 跨天：旧列表和旧勾选都作废。放在 isRunning 之后，免得刷本中界面被清空
         wk = config.get_entry(self.cfg, "weekday")
         old_day = wk.get("day") or ""
+
+        # 1.9.8：不再弹窗问「去读吗」。assets/weekday_pool.json 里就有每天该有的关卡
+        # （从游戏主数据表抽的），直接拿来把列表和勾选填好，一关一次全勾上。
+        # 池子可能比游戏旧，所以开刷前还会拿游戏里的实际名单核一遍，不会点错关。
+        pool = weekdaylog.pool_stages()
+        if pool:
+            if old_day and old_day != today:
+                self.append_log(f">>> 游戏日变了（{old_day} → {today}），按曜日池子重填")
+            wk["stages"] = pool
+            wk["selected"] = [{"title": s["title"], "sub": s["sub"], "times": 1}
+                              for s in pool]
+            wk["day"] = today
+            wk["source"] = "pool"
+            self.cfg["weekday_remind_day"] = today
+            config.save(self.cfg)
+            self.append_log(
+                f">>> 已按曜日池子填好今天的 {len(pool)} 关（{weekdaylog.day_name()}），"
+                f"不用点刷新；开刷前会再和游戏里的实际名单核一次")
+            if self._entry_key() == "weekday":
+                self._show_chapter_row()      # 顺带把「金曜日（周五）」刷成今天
+                self._fill_stages()
+                self._fill_plan()
+            return
+
+        # 池子里没有今天的数据（游戏加了新关卡？）→ 退回原来的提醒
         if old_day and old_day != today:
             had = len(wk.get("stages") or []), len(wk.get("selected") or [])
             wk["stages"] = []
@@ -1931,6 +1704,77 @@ class MainWindow(QMainWindow):
 
         self.append_log(">>> 按提醒刷新曜日任務…")
         self.refresh_stages()
+
+    # ---------------- 检查更新 ----------------
+    def _check_update(self):
+        if not self.cfg.get("check_update", True):
+            return
+        if not updater.is_frozen():
+            return                      # 源码版跳过，别把 pythonw 换掉
+        threading.Thread(target=self._check_update_bg, daemon=True).start()
+
+    def _check_update_bg(self):
+        try:
+            info = updater.fetch_latest()
+        except Exception:
+            info = None
+        if info and info.get("have_update"):
+            self.update_found.emit(info)
+
+    def _on_update_found(self, info):
+        if self.worker and self.worker.isRunning():
+            return                      # 刷本中不打扰，下次启动再说
+        try:
+            ver = info.get("version") or ""
+            notes = (info.get("notes") or "").strip()
+            if len(notes) > 500:
+                notes = notes[:500].rstrip() + "…"
+            text = "当前版本 %s，最新版本 %s。\n\n" % (updater.current_version(), ver)
+            if notes:
+                text += notes + "\n\n"
+            text += ("点「立即更新」自动下载并替换程序，完成后会自己重启。\n"
+                     "只换主程序和说明文档，不动运行库。")
+            dlg = UpdateMsg(self, "发现新版本 " + ver, text,
+                            can_auto=bool(info.get("update_url")))
+            dlg.exec()
+            if dlg.choice == 1:
+                self._start_update(info)
+            elif dlg.choice == 2:
+                QDesktopServices.openUrl(QUrl(updater.RELEASES_PAGE))
+        except Exception as e:
+            self.append_log(f">>> 检查更新出错：{e}")
+
+    def _start_update(self, info):
+        url = info.get("update_url")
+        if not url:
+            return
+        self.append_log(f">>> 正在下载更新 {info.get('version')} …")
+        self.statusBar().showMessage("下载更新…")
+        threading.Thread(target=self._download_update, args=(url,), daemon=True).start()
+
+    def _download_update(self, url):
+        ok, msg = False, ""
+        try:
+            dst = paths.DATA_DIR / "update.zip"
+            ok, msg = updater.download(url, dst)
+            if ok:
+                ok, msg = updater.install_update(dst)
+        except Exception as e:
+            ok, msg = False, str(e)
+        self.update_done.emit(ok, msg)
+
+    def _on_update_done(self, ok, msg):
+        self.statusBar().showMessage("就绪")
+        if ok:
+            DarkMsg.info(self, "更新已就绪",
+                         "新版本已经下载好，程序会自己关掉再打开。\n\n"
+                         "要是没自动起来，双击一次程序就行。")
+            self.close()
+        else:
+            DarkMsg.info(self, "更新失败",
+                         "自动更新没成功：\n\n%s\n\n"
+                         "接下来打开 Releases 页面，手动下 update 包换掉 exe 也行。" % msg)
+            QDesktopServices.openUrl(QUrl(updater.RELEASES_PAGE))
 
     def _entry_key(self) -> str:
         return self.cb_type.currentData() or "junreki"
@@ -2010,14 +1854,21 @@ class MainWindow(QMainWindow):
             "entry": entry,
             "chapter": chapter,
             "stages": picked,
-            "runs": (sum(int(s.get("times", 1) or 1) for s in picked)
-                     if picked else 1),
+            "loop_forever": bool(getattr(self, "ck_loop", None) is not None
+                                 and self.ck_loop.isChecked() and len(picked) == 1),
+            "runs": (0 if (getattr(self, "ck_loop", None) is not None
+                           and self.ck_loop.isChecked() and len(picked) == 1)
+                     else (sum(int(s.get("times", 1) or 1) for s in picked)
+                           if picked else 1)),
             "interval": self.sp_interval.value(),
             "mode": self.cb_mode.currentData(), "after": self.cb_after.currentData(),
             "window_mode": key, "width": w_, "height": h_, "maximized": maximized,
             "headless": self.sw_headless.isChecked(),
             "sound": self.sw_sound.isChecked(),
             "gpu_mode": self.cb_gpu.currentData(),
+            "bath_auto": self.sw_bath.isChecked(),
+            "check_update": self.sw_update.isChecked(),
+            "bath_accel_after": int(self.sp_bath_accel.value()),
         })
         e = config.get_entry(self.cfg, entry)
         e["chapter"] = dict(chapter)
@@ -2033,6 +1884,31 @@ class MainWindow(QMainWindow):
         if m in ("auto", "force", "swiftshader"):
             return m
         return "force" if self.cfg.get("gpu", True) else "swiftshader"
+
+    def restart_app(self):
+        """保存设置后重启自己（源码版改完代码懒得手动开关时用）"""
+        w = getattr(self, "worker", None)
+        if w is not None and w.isRunning():
+            DarkMsg.warn(self, "还在刷本", "先点「停止」，等它停了再重启。")
+            return
+        try:
+            self._collect_cfg()
+            config.save(self.cfg)
+        except Exception:
+            pass
+        if getattr(sys, "frozen", False):
+            args = [sys.executable]
+        else:
+            # 源码版：把「python app.py …」原样抄一遍，别自己拼
+            args = list(getattr(sys, "orig_argv", None)
+                        or ([sys.executable, sys.argv[0]] + sys.argv[1:]))
+        try:
+            subprocess.Popen(args, cwd=str(HERE), close_fds=True)
+        except Exception as e:
+            DarkMsg.warn(self, "重启失败", f"没能启动新进程：{e}")
+            return
+        self.append_log(">>> 正在重启程序…")
+        QTimer.singleShot(300, QApplication.instance().quit)
 
     def save_settings(self):
         self._collect_cfg()
@@ -2133,6 +2009,12 @@ class MainWindow(QMainWindow):
         return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
 
     def _save_progress(self, done: int, target: int, why=None):
+        if int(done) <= 0:
+            # 一场都没完成，没有“上次刷到哪”可言，别留空记录
+            if self.cfg.get("run_progress"):
+                self.cfg["run_progress"] = {}
+                config.save(self.cfg)
+            return
         rp = self.cfg.get("run_progress") or {}
         if why is None:
             why = rp.get("why", "")
@@ -2206,6 +2088,7 @@ class MainWindow(QMainWindow):
             return
 
         target = self.cfg["runs"] or 1
+        self._run_target = int(self.cfg.get("runs") or 0)   # 0 = 一直刷
         start_done = self._ask_resume(target)
         self.progress.setMaximum(max(target, 1))
         self.progress.setValue(start_done)
@@ -2243,8 +2126,16 @@ class MainWindow(QMainWindow):
         self.progress.setValue(done)
         self._refresh_conn()
 
-        target = self.cfg.get("runs") or 1
-        if done >= target:
+        target = getattr(self, "_run_target", None)
+        if target is None:
+            target = int(self.cfg.get("runs") or 0)
+        if not target:
+            # 一直刷：没有「跑满」这回事，清掉进度记录就完事
+            if self.cfg.get("run_progress"):
+                self.cfg["run_progress"] = {}
+                config.save(self.cfg)
+            self.append_log(">>> 一直刷结束，这轮一共刷了 %d 场" % done)
+        elif done >= target:
             if self.cfg.get("run_progress"):
                 self.cfg["run_progress"] = {}
                 config.save(self.cfg)

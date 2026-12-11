@@ -34,6 +34,13 @@ DEFAULTS = {
     "window_mode": "small",    # small=小窗口(960x540) / max=全屏最大化
     "show_help_on_start": True,   # 启动时是否自动弹出帮助（勾选不再提示后为 False）
     "weekday_remind_day": "",  # 哪天已经弹过「该刷新曜日任務」的提醒
+    "run_progress": {},        # 上次没跑完的进度 {sig, done, target, saved_at, why}
+    "loop_forever": False,     # 只勾一关时的「一直刷」
+    "tamamori_auto": True,    # 魂守数量不足时自动换魂守
+    "bath_auto": True,         # 负伤时自动放进浴槽恢复
+    "check_update": True,      # 启动时检查更新（打包版才生效）
+    "bath_accel_after": 5,     # 剩余时间超过这么多分钟就用道具加速（0=不加速）
+    "bath_accel_max": 50,      # 加速最多按几次（游戏没次数限制，这只是防手滑的保险）
 }
 
 
