@@ -458,26 +458,24 @@ Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" |
 
 ---
 
-## 十二、交接状态（2026-12-10）
+## 十二、交接状态（2026-12-11）
 
-**当前**：版本 **1.9.10**，**未打包、未提交、未发版**；线上最新 Release 还是 v1.8.17。
-1.9.0 的包还在 `dist/` 里，但代码已经改到 1.9.10，要发版得重新打包。
+**当前**：版本 **1.10.0**，**已打包、已提交、已发版**。
+tag `v1.10.0`，Release 上两个 zip 都在；线上最新就是这版。
 
-打包产物（2026-12-10 构建，已启动验证过能开）：
+打包产物（2026-12-11 构建，启动验证过能开）：
 
 | 文件 | 大小 | 说明 |
 |---|---|---|
-| `dist/nijitama-toolbox/` | 225 MB（430 个文件）| onedir 产物目录 |
-| `dist/nijitama-toolbox-v1.9.0-full.zip` | 86.2 MB | 整包，第一次用下这个 |
-| `dist/nijitama-toolbox-v1.9.0-update.zip` | 3.4 MB | 只含 exe，老用户覆盖即更新 |
+| `dist/nijitama-toolbox/` | 228 MB | onedir 产物目录 |
+| `dist/nijitama-toolbox-v1.10.0-full.zip` | 88.6 MB | 整包，第一次用下这个 |
+| `dist/nijitama-toolbox-v1.10.0-update.zip` | 5.5 MB | exe + docs 两份说明，老用户覆盖即更新 |
 
-exe 单独是 3.8 MB（比 1.8 的 3.6 MB 略大，多了入浴/魂守那段）。
-**发版还没做**——用户只说了打包，没让传 GitHub。
+exe 单独是 6.0 MB（1.9.0 时是 3.8 MB，这轮加了 updater/周历/界面那堆东西）。
+两个 zip 由 `make_release_zip.py` 生成，别再手搓。
 
-⚠ **本地仓库和远端分叉了**：这台机器上 `git` 连 `github.com` 被 DNS 污染
-（解析到 `20.6.7.17` 然后 connection reset；`curl.exe` 反而能通），这次是用 GitHub API 推的。
-远端 main = `607c1dc`，内容与本地 `4105509` 完全一样。网络正常之后执行
-`git fetch origin && git reset --hard origin/main` 对齐，本地那个 tag 也已删掉（远端 tag 在 `607c1dc`）。
+**这次发版网络是通的**：`git push` 直连成功，`api.github.com`、`uploads.github.com`
+也都直连成功（88.6 MB 那包 34 秒传完）。之前记的 DNS 污染是偶发，**先试直连，失败再上 `--resolve`**。
 
 **发版通道备忘（这台机器专用）**：
 - `api.github.com` → `--resolve ...:140.82.112.6` 可用
