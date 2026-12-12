@@ -1,7 +1,7 @@
 # にじたま 工具箱 —— 项目交接文档
 
 > 给「重新开始一个会话的 AI」看。
-> 最后更新：2026-12-13，版本 **1.11.1**
+> 最后更新：2026-12-12，版本 **1.11.1**
 > 新会话请先读完这份 + `CHANGELOG.md`，就能直接接手。
 
 ---
@@ -466,16 +466,16 @@ Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" |
 
 ## 十二、交接状态（2026-12-12）
 
-**当前**：版本 **1.11.0**，**已打包、已提交、已发版**。
-tag `v1.11.0`，Release 上两个 zip 都在（full 88.6 MB / update 5.5 MB）；线上最新就是这版。
+**当前**：版本 **1.11.1**，**已打包、已提交、已发版**。
+tag `v1.11.1`，Release 上两个 zip 都在；线上最新就是这版。
 
 打包产物（2026-12-12 构建，启动验证过能开）：
 
 | 文件 | 大小 | 说明 |
 |---|---|---|
 | `dist/nijitama-toolbox/` | 228 MB | onedir 产物目录 |
-| `dist/nijitama-toolbox-v1.11.0-full.zip` | 88.6 MB | 整包，第一次用下这个 |
-| `dist/nijitama-toolbox-v1.11.0-update.zip` | 5.5 MB | exe + docs 两份说明，老用户覆盖即更新 |
+| `dist/nijitama-toolbox-v1.11.1-full.zip` | 88.6 MB | 整包，第一次用下这个 |
+| `dist/nijitama-toolbox-v1.11.1-update.zip` | 5.5 MB | exe + docs 两份说明，老用户覆盖即更新 |
 
 exe 单独 6.03 MB。两个 zip 由 `make_release_zip.py` 生成，别再手搓。
 
