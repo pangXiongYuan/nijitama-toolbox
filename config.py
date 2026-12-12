@@ -37,6 +37,8 @@ DEFAULTS = {
     "run_progress": {},        # 上次没跑完的进度 {sig, done, target, saved_at, why}
     "loop_forever": False,     # 只勾一关时的「一直刷」
     "tamamori_auto": True,    # 魂守数量不足时自动换魂守
+    "tamamori_order": "count",                 # count=按所持最多 / kind=按种类顺序
+    "tamamori_kind_order": ["small", "mid"],   # kind 策略下的先后顺序
     "bath_auto": True,         # 负伤时自动放进浴槽恢复
     "check_update": True,      # 启动时检查更新（打包版才生效）
     "bath_accel_after": 5,     # 剩余时间超过这么多分钟就用道具加速（0=不加速）

@@ -66,21 +66,32 @@ def day_jp(day=None):
     return DAY_JP.get(int(day or day_no_now()), "")
 
 
-def pool_stages(day=None):
+def _pick(item, key, lang):
+    """按显示语言挑字段：ja 用原文，zh 用译文，auto 有译文就用译文"""
+    raw = item.get(key) or ""
+    if lang == "ja":
+        return raw
+    return item.get(key + "_cn") or raw
+
+
+def pool_stages(day=None, lang="auto"):
     """
     取池子里当天的关卡，直接能塞进 config 的 stages。
 
     字段顺序跟游戏卡片一致：title = 战场名、sub = 任务名。
     （游戏卡片的 texts[0] 是战场名，weekday_cards() 用 sub 匹配「X曜」，
     所以这里不能接反。）
+
+    lang：游戏里装了汉化就传 "zh"/"auto" 拿中文，纯日文环境传 "ja"。
+    池子里同时存了原文和译文（name/name_cn、field/field_cn），没译文的条目回退原文。
     """
     try:
         no = int(day or day_no_now())
         info = (load_pool().get("days") or {}).get(str(no)) or {}
         out = []
         for i, st in enumerate(info.get("stages") or []):
-            title = st.get("field") or st.get("name") or ""
-            sub = st.get("name") or ""
+            title = _pick(st, "field", lang) or _pick(st, "name", lang)
+            sub = _pick(st, "name", lang)
             if title:
                 out.append({"title": title, "sub": sub, "idx": i})
         return out
@@ -106,12 +117,18 @@ def match(card):
     pool = load_pool()
 
     def probe(key, item):
-        n, f = _norm(item.get("name")), _norm(item.get("field"))
-        hit = (b and b == n) or (a and a == f) or (b and b == f) or (a and a == n)
-        if not hit:
-            return None
-        exact = bool((b and b == n) and (a and a == f)) or bool((b and b == f) and (a and a == n))
-        return (key, item, exact)
+        # 原文和译文都比一遍：游戏里装没装汉化都能对上
+        for n_raw, f_raw in ((item.get("name"), item.get("field")),
+                             (item.get("name_cn"), item.get("field_cn"))):
+            n, f = _norm(n_raw), _norm(f_raw)
+            if not (n or f):
+                continue
+            hit = (b and b == n) or (a and a == f) or (b and b == f) or (a and a == n)
+            if hit:
+                exact = (bool((b and b == n) and (a and a == f))
+                         or bool((b and b == f) and (a and a == n)))
+                return (key, item, exact)
+        return None
 
     # 精确命中优先：同一任务名在池子里有多条（初級/中級、甲乙……），
     # 只按任务名先撞上的那条可能不是它，所以整圈扫完再决定。

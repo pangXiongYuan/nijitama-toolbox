@@ -19,6 +19,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_CSV = HERE.parent / "地魂汉化" / "原始数据" / "master0265.csv"
+DEFAULT_CN = HERE.parent / "地魂汉化" / "产出" / "master_jp_to_cn.json"
 DST = HERE / "assets" / "weekday_pool.json"
 DAY_NAMES = {2: "月", 3: "火", 4: "水", 5: "木", 6: "金", 7: "土", 8: "日"}
 
@@ -33,8 +34,23 @@ def load_rows(path):
     raise SystemExit("读不出来：编码都不对（试过 utf-8 / cp932）")
 
 
-def build(csv_path):
+def load_cn(path):
+    """汉化表按表名分了组（Chapter / Enemy / EventControl…），拍平成 日文→中文"""
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            raw = json.load(f)
+    except Exception:
+        return {}
+    flat = {}
+    for group in (raw or {}).values():
+        if isinstance(group, dict):
+            flat.update(group)
+    return flat
+
+
+def build(csv_path, cn_path=None):
     rows = load_rows(csv_path)
+    cn = load_cn(cn_path) if (cn_path and Path(cn_path).exists()) else {}
     days, events = {}, []
     for r in rows:
         if len(r) < 5:
@@ -48,6 +64,11 @@ def build(csv_path):
         if "曜" not in c3:
             continue
         item = {"id": c0, "name": c3, "field": c4}
+        # 游戏里装了汉化就显示中文，池子跟着带一份，运行时按 lang_mode 挑
+        if cn.get(c3):
+            item["name_cn"] = cn[c3]
+        if cn.get(c4):
+            item["field_cn"] = cn[c4]
         if "夏祭" in c3:
             events.append({"day": int(c1), **item})
         else:
@@ -56,6 +77,7 @@ def build(csv_path):
     return {
         "meta": {
             "source": str(Path(csv_path).name),
+            "cn_source": Path(cn_path).name if cn else "",
             "source_version": "master 数据表 Chapter 段",
             "built": time.strftime("%Y-%m-%d"),
             "rules": "col1=曜日号（2=月 3=火 4=水 5=木 6=金 7=土 8=日）、col3=任务名、col4=战场名",
@@ -69,9 +91,10 @@ def build(csv_path):
 
 def main():
     csv_path = Path(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_CSV
+    cn_path = Path(sys.argv[2]) if len(sys.argv) > 2 else DEFAULT_CN
     if not csv_path.exists():
         raise SystemExit("找不到 CSV：%s" % csv_path)
-    pool = build(csv_path)
+    pool = build(csv_path, cn_path)
     DST.parent.mkdir(parents=True, exist_ok=True)
     with io.open(DST, "w", encoding="utf-8") as f:
         json.dump(pool, f, ensure_ascii=False, indent=1)

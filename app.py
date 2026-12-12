@@ -573,7 +573,10 @@ class MainWindow(QMainWindow):
 
         self.setWindowTitle(f"{APP_NAME}  v{VERSION}")
         self.setWindowIcon(app_icon())
-        self.resize(1040, 720)
+        # 按屏幕可用高度收一点：1366×768 的笔记本上 720 会顶到任务栏
+        _scr = QApplication.primaryScreen()
+        _avail = _scr.availableGeometry().height() if _scr else 720
+        self.resize(1040, max(560, min(720, _avail - 96)))
         self.setStyleSheet(QSS)
 
         root = QWidget(); root.setObjectName("Root")
@@ -722,11 +725,22 @@ class MainWindow(QMainWindow):
         c5.add_right(chev)
         v.addWidget(c5)
 
+        c6 = Card("external-link", "项目主页", "GitHub 上的源码、更新日志和下载", clickable=True)
+        c6.clicked.connect(self.open_project_page)
+        chev2 = QLabel()
+        chev2.setPixmap(svg_pixmap("external-link", 16))
+        chev2.setFixedSize(20, 20)
+        c6.add_right(chev2)
+        v.addWidget(c6)
+
         v.addStretch(1)
         return w
 
     def show_docs(self):
         self._open_help(first_run=False)
+
+    def open_project_page(self):
+        QDesktopServices.openUrl(QUrl("https://github.com/pangXiongYuan/nijitama-toolbox"))
 
     # ---------------- 缓存清理 ----------------
     def _refresh_cache_label(self):
@@ -834,6 +848,14 @@ class MainWindow(QMainWindow):
 
     # ---------------- 页面2：刷本 ----------------
     def _page_farm(self) -> QWidget:
+        # 整页套一层滚动区：内容比窗口高时能滚，矮屏（768 高）不会被任务栏切掉
+        page = QWidget()
+        outer = QVBoxLayout(page)
+        outer.setContentsMargins(0, 0, 0, 0)
+        self.farm_scroll = QScrollArea()
+        self.farm_scroll.setWidgetResizable(True)
+        self.farm_scroll.setFrameShape(QFrame.NoFrame)
+        self.farm_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         w = QWidget()
         v = QVBoxLayout(w)
         v.setContentsMargins(22, 20, 22, 20)
@@ -844,45 +866,93 @@ class MainWindow(QMainWindow):
         v.addWidget(head)
 
         # 运行模式（可展开/收起，完成后并入其中）
-        self.acc_mode = Accordion("swords", "运行模式")
-        row1 = QHBoxLayout()
-        row1.addWidget(QLabel("模式"))
+        self.acc_mode = Accordion("swords", "运行设置")
+        # 六个常用项排成两行三列。原来一行一个竖着摆，整页撑得比屏幕还高，
+        # 矮屏（768 高）底下会被任务栏压掉一截。
         self.cb_mode = QComboBox()
-        self.cb_mode.addItem("一条龙", "oneclick")
+        # 一条龙先不开放：worker 里那套启动浏览器的逻辑还在，只是界面上不给选；
+        # 老配置里存着 oneclick 的，打开后也会归成「普通」，保存时写回 attach。
         self.cb_mode.addItem("普通", "attach")
-        self.cb_mode.setMinimumWidth(180)
-        self.cb_mode.setCurrentIndex(0 if self.cfg.get("mode") == "oneclick" else 1)
-        row1.addWidget(self.cb_mode)
-        row1.addStretch(1)
-        self.acc_mode.add_layout(row1)
+        self.cb_mode.setMinimumWidth(150)
+        self.cb_mode.setCurrentIndex(0)
 
-        row2 = QHBoxLayout()
-        row2.addWidget(QLabel("完成后"))
         self.cb_after = QComboBox()
         self.cb_after.addItem("留在游戏里", "keep")
         self.cb_after.addItem("关闭游戏窗口", "close")
-        self.cb_after.setMinimumWidth(180)
+        self.cb_after.setMinimumWidth(150)
         self.cb_after.setCurrentIndex(0 if self.cfg.get("after") == "keep" else 1)
-        row2.addWidget(self.cb_after)
-        row2.addStretch(1)
-        self.acc_mode.add_layout(row2)
 
-        row3 = QHBoxLayout()
-        row3.addWidget(QLabel("间隔(秒)"))
         self.sp_interval = QDoubleSpinBox()
         self.sp_interval.setRange(0, 120)
         self.sp_interval.setSingleStep(0.5)
         self.sp_interval.setDecimals(1)
         self.sp_interval.setFixedWidth(96)
         self.sp_interval.setValue(float(self.cfg.get("interval", 2.0)))
-        row3.addWidget(self.sp_interval)
-        row3.addStretch(1)
-        self.acc_mode.add_layout(row3)
+
+        self.cb_order = QComboBox()
+        self.cb_order.addItem("按勾选先后", "picked")
+        self.cb_order.addItem("按列表顺序", "list")
+        self.cb_order.setMinimumWidth(150)
+        self.cb_order.setCurrentIndex(
+            max(0, self.cb_order.findData(self.cfg.get("stage_order", "picked"))))
+        self.cb_order.setToolTip(
+            "按勾选先后：计划区里拖动能调顺序\n"
+            "按列表顺序：顺序固定跟游戏里的关卡排列，拖动变灰")
+        self.cb_order.currentIndexChanged.connect(self._on_order_changed)
+
+        self.sp_bath_accel = QSpinBox()
+        self.sp_bath_accel.setRange(0, 600)
+        self.sp_bath_accel.setValue(int(self.cfg.get("bath_accel_after", 5) or 0))
+        self.sp_bath_accel.setFixedWidth(90)
+        self.sp_bath_accel.setSuffix(" 分")
+        self.sp_bath_accel.setToolTip(
+            "剩余时间超过这个分钟数，就用 1 个道具把角色直接治好（默认 5 分钟）；\n"
+            "填 0 = 不用加速，让它自然泡")
+
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(14)
+        grid.setVerticalSpacing(10)
+        for _col, (_lab, _w) in enumerate((("模式", self.cb_mode),
+                                           ("完成后", self.cb_after),
+                                           ("间隔(秒)", self.sp_interval))):
+            grid.addWidget(QLabel(_lab), 0, _col * 2)
+            grid.addWidget(_w, 0, _col * 2 + 1)
+        for _col, (_lab, _w) in enumerate((("刷本顺序", self.cb_order),
+                                           ("入浴加速阈值", self.sp_bath_accel))):
+            grid.addWidget(QLabel(_lab), 1, _col * 2)
+            grid.addWidget(_w, 1, _col * 2 + 1)
+        # 魂守：按数量（默认，等于老行为）还是按种类顺序
+        self.cb_tm_order = QComboBox()
+        self.cb_tm_order.addItem("按数量", "count")
+        self.cb_tm_order.addItem("按种类", "kind")
+        self.cb_tm_order.setMinimumWidth(150)
+        self.cb_tm_order.setToolTip(
+            "按数量：小/中魂守里挑所持最多的那款（默认）\n"
+            "按种类：按右边选的顺序来，这一档没货才看下一档")
+        self.cb_tm_order.setCurrentIndex(
+            max(0, self.cb_tm_order.findData(self.cfg.get("tamamori_order", "count"))))
+        self.cb_tm_order.currentIndexChanged.connect(self._on_tm_order_changed)
+
+        self.cb_tm_kind = QComboBox()
+        self.cb_tm_kind.addItem("小 → 中", ["small", "mid"])
+        self.cb_tm_kind.addItem("中 → 小", ["mid", "small"])
+        self.cb_tm_kind.setMinimumWidth(120)
+        _ord = self.cfg.get("tamamori_kind_order") or ["small", "mid"]
+        self.cb_tm_kind.setCurrentIndex(0 if list(_ord) == ["small", "mid"] else 1)
+        self.cb_tm_kind.setEnabled(self.cb_tm_order.currentData() == "kind")
+
+        grid.addWidget(QLabel("魂守优先级"), 2, 0)
+        grid.addWidget(self.cb_tm_order, 2, 1)
+        grid.addWidget(self.cb_tm_kind, 2, 3)
+
+        grid.setColumnStretch(6, 1)     # 右边留白，别把控件拉变形
+        self.acc_mode.add_layout(grid)
 
         self.cb_mode.currentIndexChanged.connect(self._on_mode_changed)
         self.cb_after.currentIndexChanged.connect(lambda _i: self._refresh_mode_title())
         self._refresh_mode_title()
         v.addWidget(self.acc_mode)
+        self.acc_mode.set_open(True)      # 运行设置默认展开，里面装的是常用项
 
         # 任务设置
         c3 = Card("gamepad-2", "任务设置")
@@ -901,7 +971,16 @@ class MainWindow(QMainWindow):
         self.cb_type.currentIndexChanged.connect(self._on_type_changed)
         self.lbl_copy = QLabel("副本")
         self.lbl_copy.setFixedWidth(44)     # 和下面「话」等宽，两个下拉框才能左边界对齐
+        # 「读取」放在副本这一行：关卡那行只留标签和列表，按钮挪上来位置够
+        self.btn_read_stages = QPushButton("读取")
+        self.btn_read_stages.setObjectName("Ghost")
+        self.btn_read_stages.setFixedWidth(64)
+        self.btn_read_stages.setToolTip(
+            "重新读取关卡列表（曜日任務就重新读今天的关卡）")
+        self.btn_read_stages.clicked.connect(self.read_stages_list)
         row0.addWidget(self.lbl_copy); row0.addWidget(self.cb_type)
+        row0.addSpacing(10)
+        row0.addWidget(self.btn_read_stages)
         row0.addStretch(1)
         col.addLayout(row0)
 
@@ -934,15 +1013,10 @@ class MainWindow(QMainWindow):
         self.lst_stages.setMinimumHeight(84)
         self.lst_stages.setMaximumHeight(132)
         self.lst_stages.itemChanged.connect(self._on_stage_item_changed)
-        self.btn_read_stages = QPushButton("读取关卡")
-        self.btn_read_stages.setObjectName("Ghost")
-        self.btn_read_stages.setFixedWidth(96)   # 和「读取话列表」同宽，右边界对齐
-        self.btn_read_stages.clicked.connect(self.read_stages_list)
         self.lbl_stage_tag = QLabel("关卡")
         self.lbl_stage_tag.setFixedWidth(44)     # 和「副本」「话」等宽，三行的左边界才齐
         row1.addWidget(self.lbl_stage_tag)
         row1.addWidget(self.lst_stages, 1)
-        row1.addWidget(self.btn_read_stages)
         col.addLayout(row1)
 
         # 刷本计划：勾了的关卡排成一行小方块（序号 / 关卡名 / 次数 / 取消）
@@ -1024,7 +1098,9 @@ class MainWindow(QMainWindow):
         self.lbl_state.setObjectName("State")
         v.addWidget(self.lbl_state)
         v.addStretch(1)
-        return w
+        self.farm_scroll.setWidget(w)
+        outer.addWidget(self.farm_scroll)
+        return page
 
     # ---------------- 页面3：设置 ----------------
     def _page_settings(self) -> QWidget:
@@ -1072,40 +1148,6 @@ class MainWindow(QMainWindow):
             "软件渲染：应急用，部分游戏会白屏")
         c4.add_right(self.cb_gpu)
         v.addWidget(c4)
-
-        corder = Card("list", "刷本顺序")
-        self.cb_order = QComboBox()
-        self.cb_order.addItem("按勾选先后", "picked")
-        self.cb_order.addItem("按列表顺序", "list")
-        self.cb_order.setMinimumWidth(180)
-        self.cb_order.setCurrentIndex(
-            max(0, self.cb_order.findData(self.cfg.get("stage_order", "picked"))))
-        self.cb_order.setToolTip(
-            "按勾选先后：计划表里可以用 ▲▼ 调顺序\n"
-            "按列表顺序：顺序固定跟游戏里的关卡排列，▲▼ 变灰")
-        self.cb_order.currentIndexChanged.connect(self._on_order_changed)
-        corder.add_right(self.cb_order)
-        v.addWidget(corder)
-
-        cbath = Card("circle-dot", "负伤自动入浴")
-        self.sw_bath = ToggleSwitch(bool(self.cfg.get("bath_auto", True)))
-        self.sw_bath.setToolTip(
-            "检测到角色负伤时，自动把伤员放进浴槽恢复，泡好了接着刷\n"
-            "泡着的时候不能出阵，所以等待期间刷本会停在那")
-        cbath.add_right(self.sw_bath)
-        v.addWidget(cbath)
-
-        caccel = Card("circle-dot", "入浴加速阈值")
-        self.sp_bath_accel = QSpinBox()
-        self.sp_bath_accel.setRange(0, 600)
-        self.sp_bath_accel.setValue(int(self.cfg.get("bath_accel_after", 5) or 0))
-        self.sp_bath_accel.setFixedWidth(90)
-        self.sp_bath_accel.setSuffix(" 分")
-        self.sp_bath_accel.setToolTip(
-            "剩余时间超过这个分钟数，就用 1 个道具把角色直接治好（默认 5 分钟）；\n"
-            "填 0 = 不用加速，让它自然泡")
-        caccel.add_right(self.sp_bath_accel)
-        v.addWidget(caccel)
 
         cupd = Card("circle-dot", "启动时检查更新")
         self.sw_update = ToggleSwitch(bool(self.cfg.get("check_update", True)))
@@ -1201,7 +1243,7 @@ class MainWindow(QMainWindow):
         if not hasattr(self, "acc_mode"):
             return
         self.acc_mode.title.setText(
-            f"运行模式 · {self.cb_mode.currentText()} · {self.cb_after.currentText()}")
+            f"运行设置 · {self.cb_mode.currentText()} · {self.cb_after.currentText()}")
 
     def _on_type_changed(self, *_):
         """切换副本入口：分话的显示「话」这一行，曜日任務直接读关卡"""
@@ -1216,7 +1258,7 @@ class MainWindow(QMainWindow):
         need = self._entry_key() in CHAPTERED
         for w in (self.lbl_chapter, self.cb_chapter, self.btn_read_chapters):
             w.setVisible(need)
-        self.btn_read_stages.setText("读取关卡" if need else "读取曜日关卡")
+        self.btn_read_stages.setText("读取")   # 按钮挪到副本那行了，位置窄，固定两个字
         if need:
             self.lbl_weekday.setVisible(False)
         else:
@@ -1465,6 +1507,9 @@ class MainWindow(QMainWindow):
             self._filling = False
         self._fill_plan()
 
+    def _on_tm_order_changed(self, *_):
+        self.cb_tm_kind.setEnabled(self.cb_tm_order.currentData() == "kind")
+
     def _on_order_changed(self, *_):
         self.cfg["stage_order"] = self.cb_order.currentData() or "picked"
         config.save(self.cfg)
@@ -1631,20 +1676,24 @@ class MainWindow(QMainWindow):
         旧关卡今天点不到，留着会让刷本一直撞「点不动」。
         """
         today = game_day()
-        if config.get_entry(self.cfg, "weekday").get("day") == today:
-            return                      # 今天已经读过了
-        if self.cfg.get("weekday_remind_day") == today:
-            return                      # 今天已经提醒过了
-        if self.worker and self.worker.isRunning():
-            return                      # 正在刷本，别打扰（也先别清界面）
-
         wk = config.get_entry(self.cfg, "weekday")
         old_day = wk.get("day") or ""
+        # 今天已经从游戏里读到过真名单（source=game）就别拿池子盖掉；
+        # 池子填的、或者老版本没标 source 的，每次启动都按当前池子 + 语言重填一遍——
+        # 池子换过（补了中文、加了新关卡）重启就能生效。
+        if old_day == today and (wk.get("source") or "") == "game":
+            return
+        if self.worker and self.worker.isRunning():
+            return                      # 正在刷本，别打扰（也先别清界面）
+        # 本次运行只重填一次：daytimer 每 30 分钟会再调进来，别反复盖掉用户改过的勾选
+        if getattr(self, "_weekday_refilled", False):
+            return
+        self._weekday_refilled = True
 
         # 1.9.8：不再弹窗问「去读吗」。assets/weekday_pool.json 里就有每天该有的关卡
         # （从游戏主数据表抽的），直接拿来把列表和勾选填好，一关一次全勾上。
         # 池子可能比游戏旧，所以开刷前还会拿游戏里的实际名单核一遍，不会点错关。
-        pool = weekdaylog.pool_stages()
+        pool = weekdaylog.pool_stages(lang=self.cfg.get("lang_mode", "auto"))
         if pool:
             if old_day and old_day != today:
                 self.append_log(f">>> 游戏日变了（{old_day} → {today}），按曜日池子重填")
@@ -1866,7 +1915,9 @@ class MainWindow(QMainWindow):
             "headless": self.sw_headless.isChecked(),
             "sound": self.sw_sound.isChecked(),
             "gpu_mode": self.cb_gpu.currentData(),
-            "bath_auto": self.sw_bath.isChecked(),
+            "bath_auto": True,        # 恒定开：负伤自动入浴不再做成开关
+            "tamamori_order": self.cb_tm_order.currentData() or "count",
+            "tamamori_kind_order": list(self.cb_tm_kind.currentData() or ["small", "mid"]),
             "check_update": self.sw_update.isChecked(),
             "bath_accel_after": int(self.sp_bath_accel.value()),
         })

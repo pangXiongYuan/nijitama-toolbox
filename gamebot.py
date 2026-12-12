@@ -1042,13 +1042,31 @@ class Game:
         self.page.wait_for_timeout(600)
         return ok
 
-    def equip_tamamori(self, allow_all=True):
+    def equip_tamamori(self, allow_all=True, order="count", kind_order=None):
         """
-        出阵被「魂守不足」拦下时用：
-        只在「小魂守(耐久20) / 中魂守(耐久50)」里挑所持最多的那种。
+        出阵被「魂守不足」拦下时用。
+
+        order：
+          "count"（默认）：小/中魂守里挑所持最多的那一款 —— 老行为
+          "kind"        ：按 kind_order 的顺序来（默认 小 → 中），
+                          该档里再挑所持最多的那款；这一档没货才看下一档
+        kind_order：只有 order="kind" 用得上，元素是 "small" / "mid"
+
         所持 > 6 → 走「全員」一键装备；否则逐个妖怪装。
         返回 True 表示至少动手装过（调用方可以再试一次出阵）。
         """
+        kinds = [k for k in (kind_order or ("small", "mid")) if k in ("small", "mid")]
+
+        def _choose(cand):
+            """从候选里按当前策略挑一款"""
+            if not cand:
+                return None
+            if order == "kind":
+                for k in kinds:
+                    same = [x for x in cand if x["kind"] == k]
+                    if same:
+                        return max(same, key=lambda x: x["count"])
+            return max(cand, key=lambda x: x["count"])
         if not self._wait_ui("Team", 3):
             self.log("      不在编队界面，没法换魂守")
             return False
@@ -1061,7 +1079,7 @@ class Game:
             self.log("      小/中魂守都没货，换不了")
             self.tap_button("scene/Canvas/UI/Select/ReturnBtn copy")
             return False
-        best = max(cand, key=lambda x: x["count"])
+        best = _choose(cand)
         kind_name = {"small": "小魂守", "mid": "中魂守"}[best["kind"]]
         self.log(f"      挑了{kind_name}（耐久 {best['dura']}，所持 {best['count']}）")
 
@@ -1087,8 +1105,8 @@ class Game:
             if not cand:
                 self.tap_button("scene/Canvas/UI/Select/ReturnBtn copy")
                 break
-            pick = max(cand, key=lambda x: x["count"])
-            self.tamamori_tap_item(pick["i"])
+            choice = _choose(cand)
+            self.tamamori_tap_item(choice["i"])
             self.page.wait_for_timeout(1200)
             if self.confirm_open():
                 self._confirm_click("ok")
@@ -1239,7 +1257,8 @@ class Game:
                                      max_presses=accel_max)
         return put
 
-    def bath_wait_done(self, stop_check=None, pause_check=None, timeout=6 * 3600):
+    def bath_wait_done(self, stop_check=None, pause_check=None, timeout=6 * 3600,
+                       accel_after_min=0):
         """
         等浴槽里的都泡完（负伤恢复）。每 1 分钟看一次，每 3 分钟报一行剩余时间。
         返回 True 表示没有在泡的了。
@@ -1261,7 +1280,10 @@ class Game:
                 best = min((s["left"] or 0) for s in soaking)
                 self.log(f"      还在泡：{len(soaking)} 个，最快还剩 "
                          f"{best//3600}h{best%3600//60}m{best%60}s")
-            self.page.wait_for_timeout(60000)
+            # 加速阈值超过 10 分钟时，没必要一分钟看一次（治愈本来就按小时算），
+            # 改成 10 分钟一看，少折腾游戏界面
+            step_s = 600 if (accel_after_min or 0) > 10 else 60
+            self.page.wait_for_timeout(step_s * 1000)
         return False
 
     def boot(self, timeout=240, reuse=False):

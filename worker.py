@@ -293,7 +293,9 @@ class BotWorker(QThread):
             rec = weekdaylog.record(stages)
             if rec:
                 log("曜日留档：" + weekdaylog.describe(rec))
-        mode = cfg.get("mode", "oneclick")
+        # 一条龙先不开放（界面上只有「普通」）。这里再兜一道：老配置里存着 oneclick 的，
+        # 也照样按普通模式走。以后要恢复，把下面这行删掉就行，启动浏览器那套逻辑都还在。
+        mode = "attach"
         after = cfg.get("after", "keep")
 
         pw = None
@@ -489,7 +491,10 @@ class BotWorker(QThread):
                         return
                     log("  ⚠ 魂守数量不足，自动换魂守")
                     status("换魂守…")
-                    if not g.equip_tamamori(allow_all=True):
+                    if not g.equip_tamamori(
+                            allow_all=True,
+                            order=cfg.get("tamamori_order", "count"),
+                            kind_order=cfg.get("tamamori_kind_order") or ("small", "mid")):
                         self.sig_done.emit(
                             "魂守数量不足，自动换魂守没成功（小/中魂守都没货？）", done)
                         return
@@ -518,8 +523,9 @@ class BotWorker(QThread):
                         return
                     log(f"  放进浴槽 {put} 个，等恢复…")
                     status("等浴槽恢复…")
-                    if not g.bath_wait_done(stop_check=self._stopped,
-                                            timeout=6 * 3600):
+                    if not g.bath_wait_done(
+                            stop_check=self._stopped, timeout=6 * 3600,
+                            accel_after_min=int(cfg.get("bath_accel_after", 5) or 0)):
                         self.sig_done.emit("等浴槽恢复时被停止（或超时 6 小时）", done)
                         return
                     log("  ✓ 伤势恢复了，接着刷")
