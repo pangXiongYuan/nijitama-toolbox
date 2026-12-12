@@ -46,14 +46,14 @@ def load_pool():
 
 
 def game_day():
-    """游戏日：每天 23:00 重置，和 config 那边同一套算法"""
-    return time.strftime("%Y-%m-%d", time.localtime(time.time() + 3600))
+    """游戏日：按自然日算，0 点换天（和 app.game_day 同一套算法）"""
+    return time.strftime("%Y-%m-%d")
 
 
 def day_no_now():
     """今天对应池子里的曜日号：周一=2 … 周日=8（和主数据表一致）。
     同样按 23:00 重置算，别直接拿本地时间。"""
-    return time.localtime(time.time() + 3600).tm_wday + 2
+    return time.localtime().tm_wday + 2
 
 
 def day_name(day=None):

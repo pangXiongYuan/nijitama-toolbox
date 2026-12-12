@@ -55,9 +55,11 @@ WINDOW_PRESETS = [
 # 浏览器自身的标题栏+地址栏大约占这么高（实测 92px）
 CHROME_UI_H = 92
 
-def game_day(offset_hours: int = 1) -> str:
+def game_day(offset_hours: int = 0) -> str:
     """
-    游戏日：每天 23:00 重置，所以 23 点之后算第二天。
+    游戏日：按自然日算，0 点换天。
+
+    游戏本体也是 0 点更新，两边一致，不用再对时差。
     """
     from datetime import datetime, timedelta
     return (datetime.now() + timedelta(hours=offset_hours)).strftime("%Y-%m-%d")
