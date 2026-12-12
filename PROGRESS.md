@@ -464,24 +464,26 @@ Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" |
 
 ---
 
-## 十二、交接状态（2026-12-11）
+## 十二、交接状态（2026-12-12）
 
-**当前**：版本 **1.10.0**，**已打包、已提交、已发版**。
-tag `v1.10.0`，Release 上两个 zip 都在；线上最新就是这版。
+**当前**：版本 **1.11.0**，**已打包、已提交、已发版**。
+tag `v1.11.0`，Release 上两个 zip 都在（full 88.6 MB / update 5.5 MB）；线上最新就是这版。
 
-打包产物（2026-12-11 构建，启动验证过能开）：
+打包产物（2026-12-12 构建，启动验证过能开）：
 
 | 文件 | 大小 | 说明 |
 |---|---|---|
 | `dist/nijitama-toolbox/` | 228 MB | onedir 产物目录 |
-| `dist/nijitama-toolbox-v1.10.0-full.zip` | 88.6 MB | 整包，第一次用下这个 |
-| `dist/nijitama-toolbox-v1.10.0-update.zip` | 5.5 MB | exe + docs 两份说明，老用户覆盖即更新 |
+| `dist/nijitama-toolbox-v1.11.0-full.zip` | 88.6 MB | 整包，第一次用下这个 |
+| `dist/nijitama-toolbox-v1.11.0-update.zip` | 5.5 MB | exe + docs 两份说明，老用户覆盖即更新 |
 
-exe 单独是 6.0 MB（1.9.0 时是 3.8 MB，这轮加了 updater/周历/界面那堆东西）。
-两个 zip 由 `make_release_zip.py` 生成，别再手搓。
+exe 单独 6.03 MB。两个 zip 由 `make_release_zip.py` 生成，别再手搓。
 
-**这次发版网络是通的**：`git push` 直连成功，`api.github.com`、`uploads.github.com`
-也都直连成功（88.6 MB 那包 34 秒传完）。之前记的 DNS 污染是偶发，**先试直连，失败再上 `--resolve`**。
+**发版网络（2026-12-12 实测）**：`git push` 直连 `github.com:443` 还是会被 reset
+（重试三次全挂），但 `api.github.com` / `uploads.github.com` 直连正常。
+所以代码和文档改走 GitHub API 推（blobs → trees → commits → PATCH ref），
+tag 和 Release 也在 API 里建，两个 zip 用 curl 传（update 5 秒、full 13 秒）。
+下次发版按这个来，别在 `git push` 上耗时间。
 
 **发版通道备忘（这台机器专用）**：
 - `api.github.com` → `--resolve ...:140.82.112.6` 可用
