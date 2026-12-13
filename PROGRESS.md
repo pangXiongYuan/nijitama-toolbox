@@ -514,8 +514,8 @@ Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" |
 
 ## 十二、交接状态（2026-12-13）
 
-**当前**：版本 **1.12.0**，代码和文档改完，**没打包、没发版**。
-线上最新还是 1.11.1（tag `v1.11.1`，两个 zip 都在 Release 上）。
+**当前**：版本 **1.12.0**，**已打包、已发版**。
+tag `v1.12.0`，Release 上两个 zip 都在；线上最新就是这版。
 
 **1.12.0 改了什么**（细节见 CHANGELOG）
 
@@ -529,16 +529,18 @@ Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" |
 - 删掉「清理浏览器缓存」整块功能（卡片 + 两个方法 + 四个辅助函数）
 - `config_version` 2 → 3
 
-**发版要做的事**：重打包 → `make_release_zip.py` → 按本节下面的 API 流程推代码、
-建 tag `v1.12.0`、传两个 zip（update 必须带 `docs/使用说明.txt` + `docs/功能说明.md`）。
+**下次发版**：重打包 → `make_release_zip.py` → 按本节下面的 API 流程推代码、
+建 tag、传两个 zip（update 必须带 `docs/使用说明.txt` + `docs/功能说明.md`）。
 
-打包产物（1.11.1 那版，2026-12-12 构建，启动验证过能开）：
+打包产物（1.12.0，2026-12-13 构建）：
 
 | 文件 | 大小 | 说明 |
 |---|---|---|
 | `dist/nijitama-toolbox/` | 228 MB | onedir 产物目录 |
-| `dist/nijitama-toolbox-v1.11.1-full.zip` | 88.6 MB | 整包，第一次用下这个 |
-| `dist/nijitama-toolbox-v1.11.1-update.zip` | 5.5 MB | exe + docs 两份说明，老用户覆盖即更新 |
+| `dist/nijitama-toolbox-v1.12.0-full.zip` | 88.59 MB | 整包，第一次用下这个 |
+| `dist/nijitama-toolbox-v1.12.0-update.zip` | 5.49 MB | exe + docs 两份说明，老用户覆盖即更新 |
+
+桌面 `D:\Deskstop\nijitama-toolbox-v1.12.0-full.zip` 也放了一份（给朋友用）。
 
 exe 单独 6.03 MB。两个 zip 由 `make_release_zip.py` 生成，别再手搓。
 
