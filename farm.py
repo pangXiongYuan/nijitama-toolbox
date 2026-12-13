@@ -33,14 +33,21 @@ def log(msg):
 
 
 def ensure_battle_list(g: Game) -> bool:
-    """确保处在 StageSelect 的戦場列表上"""
-    if g.ui_active("StageSelect"):
-        st = g.js("__gt.stageState()") or {}
-        cards = g.js("__gt.cards()") or []
-        if st.get("type") == 2 and len(cards) > 0:
-            return True
-        return g.to_battle_list()
-    return False
+    """
+    确保处在 StageSelect 的戦場列表上。
+
+    先拍界面快照再看层：停在编队 / 入浴 / 报告书上也能自己退回来，
+    不再因为「StageSelect 不在」就直接判失败。
+    """
+    snap = g.snapshot()
+    if snap.get("screen") != "stage":
+        log("  当前界面：" + g.screen_label(snap))
+        if not g.ensure_stage_select(log=log):
+            return False
+        snap = g.snapshot()
+    if snap.get("layer") == "battle":
+        return True
+    return g.to_battle_list()
 
 
 def run_once(g: Game, idx: int) -> str:
@@ -51,7 +58,7 @@ def run_once(g: Game, idx: int) -> str:
         g.shot(f"shortage_enter{idx}")
         return "shortage"
     if not ent:
-        log(f"  [{idx}] 进关卡失败 screens={g.screens()}")
+        log(f"  [{idx}] 进关卡失败 界面={g.screen_label()}")
         g.shot(f"err{idx}_enter")
         return "failed"
     log(f"  [{idx}] 已进编队")
@@ -84,11 +91,11 @@ def run_once(g: Game, idx: int) -> str:
     if outcome == "chapterend":
         if g.choose_stay():
             return "ok"
-        log(f"  [{idx}] 留选关失败 screens={g.screens()}")
+        log(f"  [{idx}] 留选关失败 界面={g.screen_label()}")
         g.shot(f"err{idx}_notstage")
         return "failed"
     if outcome == "no_start":
-        log(f"  [{idx}] 战斗没能开始 screens={g.screens()}")
+        log(f"  [{idx}] 战斗没能开始 界面={g.screen_label()}")
         g.shot(f"err{idx}_nostart")
         return "failed"
     if outcome == "hang":
@@ -98,7 +105,7 @@ def run_once(g: Game, idx: int) -> str:
             return "retry"
         return "failed"
 
-    log(f"  [{idx}] 战斗超时 screens={g.screens()}")
+    log(f"  [{idx}] 战斗超时 界面={g.screen_label()}")
     g.shot(f"err{idx}_battle_timeout")
     return "failed"
 
@@ -122,18 +129,14 @@ def main() -> None:
             log("启动失败")
             ctx.close()
             return
-        if not g.to_home():
-            log(f"未进入 Home screens={g.screens()}")
+        log("检查当前界面…")
+        if not g.ensure_stage_select(log=log):
+            log("没走到选关界面：" + g.screen_label())
             ctx.close()
             return
-        log("Home ✓")
-        if not g.to_stage_select():
-            log(f"未进入 StageSelect screens={g.screens()}")
-            ctx.close()
-            return
-        log("StageSelect ✓")
+        log("已在选关：" + g.screen_label())
         if not g.to_battle_list():
-            log(f"未进入戦場列表 screens={g.screens()}")
+            log("未进入戦場列表 界面=" + g.screen_label())
             ctx.close()
             return
         log("戦場列表 ✓ 开始循环")

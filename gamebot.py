@@ -21,6 +21,30 @@ import paths
 
 HERE = paths.HERE
 PROFILE = paths.PROFILE_DIR
+
+# 浏览器偏好。自动 = Edge 优先（Windows 自带，基本不会缺席），其次 Chrome。
+# 用户目录按浏览器分开，免得换浏览器把已经登录好的 profile 搅乱：
+#   Chrome -> profile/        （老目录，登录态和篡改猴扩展都在这，所以沿用）
+#   Edge   -> profile-edge/
+#   自定义 -> profile-other/
+BROWSERS = (
+    ("auto", "自动（Edge 优先）"),
+    ("edge", "Microsoft Edge"),
+    ("chrome", "Google Chrome"),
+    ("custom", "自定义（Chromium 内核）"),
+)
+PROFILE_EDGE = paths.HERE / "profile-edge"
+PROFILE_OTHER = paths.HERE / "profile-other"
+
+
+def profile_for(browser="auto") -> str:
+    """按浏览器挑用户目录。Chrome 沿用老目录，老用户不用重新登录。"""
+    b = (browser or "auto").lower()
+    if b == "edge":
+        return str(PROFILE_EDGE)
+    if b in ("custom", "other"):
+        return str(PROFILE_OTHER)
+    return str(PROFILE)
 SHOTS = paths.SHOTS_DIR
 
 SWITCH = "https://nijitama.app/switchSession/tamacolle"
@@ -154,6 +178,37 @@ window.__gt = {
     const ui = this.root().getChildByName('Canvas').getChildByName('UI');
     const n = ui.getChildByName(name);
     return !!(n && n.activeInHierarchy);
+  },
+  // 一次调用把「现在停在哪个界面」拍全，别在判定里东一句西一句地问。
+  // 只读 activeInHierarchy，不滚动、不收集卡片（PROGRESS 第四节第 3、4 条的教训）。
+  snap(wd) {
+    const ui = this.root().getChildByName('Canvas').getChildByName('UI');
+    const names = [];
+    for (const c of ui.children) if (c.activeInHierarchy) names.push(c.name);
+    const has = (n) => names.indexOf(n) >= 0;
+    const act = (p) => { const n = this.byPath(p); return !!(n && n.activeInHierarchy); };
+    const out = {
+      ui: names,
+      confirm: act('scene/Canvas/Confirm'),
+      info: act('scene/Canvas/Info'),
+      top: has('Top'), home: has('Home'), stage: has('StageSelect'),
+      team: has('Team'), select: has('Select'), bath: has('Bath'),
+      battle: has('Battle'), chapterEnd: has('chapterEnd'),
+      result: has('Result') || has('ResultGamen'),
+      stageType: null, stageCards: -1, stageEntry: false,
+    };
+    out.report = out.battle
+      ? (() => { try { return !!this.reportReady(); } catch (e) { return false; } })()
+      : out.result;
+    if (out.stage) {
+      try { const st = this.stageState() || {}; out.stageType = st.type; } catch (e) {}
+      try { out.stageCards = (this.cards() || []).length; } catch (e) {}
+      try { out.stageEntry = act('scene/Canvas/UI/StageSelect/topBtns') && out.stageCards === 0; }
+      catch (e) {}
+      // 曜日任務的关卡副标题是「X曜…」，一次带出去，省得 Python 端再问一遍
+      try { out.weekday = !!(wd && this.hasCardSub(wd)); } catch (e) { out.weekday = false; }
+    }
+    return out;
   },
   isActive(p) { const n = this.byPath(p); return !!(n && n.activeInHierarchy); },
   activeButtons() {
@@ -623,6 +678,156 @@ class Game:
         except Exception:
             return False
 
+    # 界面名 -> 人话。日志里直接打这个，出问题一眼看出卡在哪。
+    SCREEN_CN = {
+        "home": "主页", "title": "标题画面", "stage": "选关", "team": "编队",
+        "select": "选人", "bath": "入浴", "battle": "战斗中", "result": "战斗报告书",
+        "chapter_end": "章末界面", "loading": "加载中", "unknown": "认不出来",
+    }
+    LAYER_CN = {"entry": "入口菜单", "chapter": "章节列表", "battle": "战场列表",
+                "weekday": "曜日任務列表"}
+
+    def snapshot(self):
+        """
+        当前界面快照，一次 JS 调用拿全。
+
+        为什么要它：以前每个地方各写一句 ui_active("Home") / ui_active("StageSelect")，
+        判断散在七八处，谁都不完整——「停在编队」「被提示框挡着」「还在打」分不清，
+        于是只能一股脑回主页，碰到不认识的子界面白等 80 秒（PROGRESS 坑 #30、#34）。
+
+        返回 dict：
+          screen   home / title / stage / team / select / bath / battle
+                   / result / chapter_end / loading / unknown
+          layer    stage 停在哪一层：entry / chapter / battle / weekday，其余为 None
+          blocked  confirm / info / None —— 这俩框是全屏遮罩，开着时游戏按钮全短路
+          busy     没有已知界面但有 UI 层，多半在加载/过渡
+          raw      Canvas/UI 下当前激活的层名，出问题时打日志用
+        """
+        try:
+            raw = self.js("(p)=>__gt.snap(p)", self.WEEKDAY_RE.pattern) or {}
+        except Exception:
+            raw = {}
+        if not raw:
+            return {"screen": "unknown", "layer": None, "blocked": None,
+                    "busy": False, "raw": []}
+
+        blocked = "confirm" if raw.get("confirm") else ("info" if raw.get("info") else None)
+
+        if raw.get("battle"):
+            screen = "result" if raw.get("report") else "battle"
+        elif raw.get("chapterEnd"):
+            screen = "chapter_end"
+        elif raw.get("result"):
+            screen = "result"
+        elif raw.get("team"):
+            screen = "team"
+        elif raw.get("select"):
+            screen = "select"
+        elif raw.get("bath"):
+            screen = "bath"
+        elif raw.get("stage"):
+            screen = "stage"
+        elif raw.get("home"):
+            screen = "home"
+        elif raw.get("top"):
+            screen = "title"
+        else:
+            screen = "loading" if raw.get("ui") else "unknown"
+
+        layer = None
+        if screen == "stage":
+            if raw.get("stageEntry"):
+                layer = "entry"
+            elif raw.get("stageType") == 2:
+                layer = "battle"
+            elif raw.get("weekday"):
+                layer = "weekday"
+            else:
+                layer = "chapter"
+
+        return {"screen": screen, "layer": layer, "blocked": blocked,
+                "busy": screen in ("loading", "unknown"), "raw": raw.get("ui") or []}
+
+    def screen_label(self, snap=None):
+        """快照翻成人话：「选关/战场列表」「编队（被确认框挡着）」"""
+        s = snap if snap is not None else self.snapshot()
+        txt = self.SCREEN_CN.get(s.get("screen"), s.get("screen") or "?")
+        if s.get("layer"):
+            txt += "/" + self.LAYER_CN.get(s["layer"], s["layer"])
+        if s.get("blocked"):
+            txt += "（被%s挡着）" % ("确认框" if s["blocked"] == "confirm" else "提示框")
+        return txt
+
+    def ensure_stage_select(self, log=None, stop_check=None, tries=4):
+        """
+        不管现在停在哪个界面，都想办法走到「选关」里。
+
+        每轮先拍快照、按界面决定动作；认不出来就先退一层再拍，连退几轮还不行
+        才走 to_home 兜底重载。以前是「在不在 StageSelect → 不在就 to_home」，
+        停在编队/入浴/报告书上时 to_home 会去等一个不存在的「開始」按钮。
+        返回 True = 已经站在选关里（层不定，上层再去进对应的入口/话）。
+        """
+        def say(m):
+            if log is not None:
+                log(m)
+
+        def stopped():
+            return stop_check is not None and stop_check()
+
+        for _ in range(max(1, int(tries))):
+            if stopped():
+                return False
+            snap = self.snapshot()
+            say("  当前界面：" + self.screen_label(snap))
+            scr = snap.get("screen")
+
+            if snap.get("blocked"):
+                say("  有提示框挡着，先关掉")
+                self._dismiss_hint()
+                continue
+
+            if scr == "stage":
+                return True
+
+            if scr in ("home", "title"):
+                if self.to_home(stop_check=stop_check) and                         self.to_stage_select(stop_check=stop_check):
+                    return True
+                continue
+
+            if scr == "battle":
+                # 游戏里那场没打完，脚本只能等（战斗中不能中断）
+                say("  战斗还在进行，等它打完…")
+                t0 = time.time()
+                while time.time() - t0 < 900:
+                    if stopped():
+                        return False
+                    if self.js("()=>__gt.reportReady()"):
+                        break
+                    self.page.wait_for_timeout(3000)
+                continue
+
+            if scr in ("result", "chapter_end"):
+                say("  停在%s，先处理掉" % self.SCREEN_CN.get(scr, scr))
+                if self.to_home(stop_check=stop_check) or self.ui_active("StageSelect"):
+                    if self.to_stage_select(stop_check=stop_check):
+                        return True
+                continue
+
+            # team / select / bath / loading / unknown：退一层再看
+            say("  从「%s」退一层" % self.SCREEN_CN.get(scr, scr))
+            res = self.press("scene/Canvas/UI/DownBack/BackBtn")
+            if not (isinstance(res, dict) and res.get("ok")):
+                self.press("scene/Canvas/UI/StageSelect/backBtn")
+            self.page.wait_for_timeout(1500)
+            if scr in ("loading", "unknown") and self.ui_active("StageSelect"):
+                return True
+
+        if stopped():
+            return False
+        say("  退不出来，走回主页兜底")
+        return bool(self.to_home(stop_check=stop_check)
+                    and self.to_stage_select(stop_check=stop_check))
+
     def buttons(self):
         try:
             return self.js("__gt.activeButtons()")
@@ -928,7 +1133,7 @@ class Game:
             return False
 
     def _wait_ui(self, name, timeout=5.0, stop_check=None):
-        """等某个 UI 层出现"""
+        """等某个 UI 层出现；等不到就把当时停在哪写进日志，不要只丢一个 False"""
         t0 = time.time()
         while time.time() - t0 < timeout:
             if stop_check is not None and stop_check():
@@ -937,7 +1142,11 @@ class Game:
                 self.page.wait_for_timeout(500)
                 return True
             self.page.wait_for_timeout(400)
-        return self.ui_active(name)
+        ok = self.ui_active(name)
+        if not ok:
+            self.log("      ⚠ 等「%s」没等到（%.0f 秒），当前界面：%s"
+                     % (name, timeout, self.screen_label()))
+        return ok
 
     # ---------- 魂守（出阵时数量不足） ----------
     # 耐久决定档位（实测）：20 = 小魂守，50 = 中魂守，>=100 = 大魂守
@@ -1168,7 +1377,7 @@ class Game:
                 if not self.info_open():
                     self.log(f"      Info 提示框关掉了（{how}）")
                     return True
-        self.log(f"      ⚠ Info 提示框关不掉，screens={self.screens()}")
+        self.log(f"      ⚠ Info 提示框关不掉，界面={self.screen_label()}")
         return False
 
     def _confirm_click(self, which="ok"):
@@ -1331,7 +1540,14 @@ class Game:
                     if any(not str(s).lower().startswith("news") for s in sc):
                         self.log(f"    界面已就绪({sc})，跳过标题等待")
                         return True
-                self.log(f"    当前没有可用界面{sc}，重新加载游戏")
+                # 再宽限 5 秒：整场景刚建好、层还没激活的时候急着重载反而更慢
+                for _ in range(5):
+                    self.page.wait_for_timeout(1000)
+                    _s = self.snapshot()
+                    if _s.get("screen") not in ("unknown", "loading"):
+                        self.log("    界面终于出来了（%s），跳过标题等待" % self.screen_label(_s))
+                        return True
+                self.log(f"    当前没有可用界面{sc}（{self.screen_label()}），重新加载游戏")
                 self.page.goto(SWITCH, wait_until="domcontentloaded", timeout=90000)
                 for _ in range(120):
                     try:
@@ -1385,6 +1601,18 @@ class Game:
 
         if self.ui_active("Home"):
             return True
+
+        # 先看一眼现在停在哪。认不出来就先退一层，别直接转去等「開始」按钮——
+        # 停在商店 / 远征 / 公告这类没登记的界面上，那一步会白等 80 秒（坑 #34）。
+        snap = self.snapshot()
+        if snap.get("screen") in ("unknown", "loading"):
+            if not snap.get("raw"):
+                self.page.wait_for_timeout(1500)
+            snap = self.snapshot()
+            if snap.get("screen") in ("unknown", "loading"):
+                self.log("    界面认不出来（%s），先按一次返回" % self.screen_label(snap))
+                self.press("scene/Canvas/UI/DownBack/BackBtn")
+                self.page.wait_for_timeout(1500)
 
         # 通用确认框是全屏遮罩，它在的时候游戏里所有按钮的 handler 都会被短路
         # （TeamReturnBtn / ChapterBackBtn 都是这个毛病：调到、没反应）。先关掉它。
@@ -1461,7 +1689,7 @@ class Game:
                 # 也就是说按钮没坏、handler 也进去了，是游戏内部状态把返回挡掉了——
                 # 和第四节第 11 条那种「输入卡死」一个表现：画面正常、按钮正常、就是没反应。
                 # 这种只能重载页面把输入/界面状态整个重置。
-                self.log(f"    ⚠ 五档都按不动（含 ReturnToChapter），screens={self.screens()}")
+                self.log(f"    ⚠ 五档都按不动（含 ReturnToChapter），界面={self.screen_label()}")
                 now = time.time()
                 if now - self._home_reload_at < 60:
                     self.log("    一分钟内刚重载过，不重复重载，先停手")
@@ -1558,7 +1786,7 @@ class Game:
             if not ready:
                 # 编队/入浴这类界面本来就没有「開始」，再转下去纯属空转
                 self.log(f"    開始按钮一直不可点（第 {round_no} 轮），"
-                         f"screens={self.screens()}")
+                         f"界面={self.screen_label()}")
                 continue
 
             self.click(P_START, f"StartBtn#{round_no}")
@@ -1583,7 +1811,7 @@ class Game:
                 i += 1
                 self.page.wait_for_timeout(600)
 
-            self.log(f"    第 {round_no} 轮未进 Home，screens={self.screens()}")
+            self.log(f"    第 {round_no} 轮未进 Home，界面={self.screen_label()}")
 
         return self.ui_active("Home")
 
@@ -1600,11 +1828,11 @@ class Game:
             return False
         return self.to_home(stop_check=stop_check)
 
-    def _wait_stage_select(self, timeout=3.0, stop_check=None):
+    def _wait_stage_select(self, timeout=2.0, stop_check=None):
         """等 StageSelect 出现；返回是否成功"""
         t0 = time.time()
         while time.time() - t0 < timeout:
-            self.page.wait_for_timeout(500)
+            self.page.wait_for_timeout(300)
             if stop_check is not None and stop_check():
                 return False
             if self.ui_active("StageSelect"):
@@ -1623,14 +1851,14 @@ class Game:
         except Exception:
             return None
 
-    def to_stage_select(self, tries=4, allow_reload=True, stop_check=None):
+    def to_stage_select(self, tries=3, allow_reload=True, stop_check=None):
         """
         Home -> StageSelect。
 
         真机踩到过：press 把 handler 发出去了（日志里有 emit），界面却纹丝不动、
         后面一路「没进净化巡历」；而窗口明明在前台、帧数也在涨。
         那种情况下补一次**真实坐标点击**往往就进去了，所以现在每个入口都试两种点法：
-        press(handler) -> 等 3 秒 -> 没反应就 click(坐标) -> 等 5 秒。
+        press(handler) -> 等 2 秒 -> 没反应就 click(坐标) -> 等 3 秒。
         全部失败时先把现场写进日志（出陣是否可点 / stageState / 帧数 / 界面文字），
         再决定要不要重载——不然日志只有「未进入战场列表」，看不出根因。
         """
@@ -1643,13 +1871,13 @@ class Game:
             depart_ok = self.is_active(P_DEPART)
             r = self.press(P_DEPART) if depart_ok else {"called": None}
             self.log(f"      出陣#{i} press={r.get('called')} 可点={depart_ok}")
-            if self._wait_stage_select(3, stop_check):
+            if self._wait_stage_select(2, stop_check):
                 return True
 
             # handler 发了但界面没动：换真实鼠标点击再试一次
             self.log("      出陣没反应，改用触摸回调再试")
             self.tap_button(P_DEPART)
-            if self._wait_stage_select(5, stop_check):
+            if self._wait_stage_select(3, stop_check):
                 return True
 
         if self.ui_active("StageSelect"):
@@ -1663,7 +1891,7 @@ class Game:
         probe = self.scene_probe(10) or {}
         self.log(f"      出陣失败现场：可点={self.is_active(P_DEPART)} "
                  f"确认框={self.confirm_open()} stageState={st} "
-                 f"1.5秒帧增量={self._frame_delta()} screens={self.screens()}")
+                 f"1.5秒帧增量={self._frame_delta()} 界面={self.screen_label()}")
         self.log(f"      当前界面文字：{probe.get('texts', '')}")
 
         if allow_reload and not (stop_check is not None and stop_check()):
@@ -1674,7 +1902,7 @@ class Game:
         return False
 
     # ---------- 副本列表 ----------
-    def _wait_card(self, keywords, timeout=25, stop_check=None):
+    def _wait_card(self, keywords, timeout=15, stop_check=None):
         """等某张卡片出现；stop_check 为真时立刻放弃"""
         t0 = time.time()
         while time.time() - t0 < timeout:
@@ -1911,7 +2139,7 @@ class Game:
             if hit:
                 xy = hit.get("xy")
         if not xy:
-            self.log(f"      找不到章节卡片「{chapter_title}」，screens={self.screens()}")
+            self.log(f"      找不到章节卡片「{chapter_title}」，界面={self.screen_label()}")
             return False
 
         self.page.mouse.click(xy[0], xy[1])
@@ -1934,7 +2162,7 @@ class Game:
                 self._battle_list_of = (entry, chapter_title, chapter_sub)
                 return True
             self.page.wait_for_timeout(1000)
-        self.log(f"      没进入战场列表，screens={self.screens()}")
+        self.log(f"      没进入战场列表，界面={self.screen_label()}")
         return False
 
     def to_battle_list(self, entry="junreki", chapter_title="", chapter_sub="",
@@ -1957,7 +2185,7 @@ class Game:
                 self.log(f"      已进战场列表 stageState={st}")
                 self._battle_list_of = want
                 return True
-            self.log(f"      第{attempt}次：没进战场列表，screens={self.screens()}")
+            self.log(f"      第{attempt}次：没进战场列表，界面={self.screen_label()}")
 
         return False
 
@@ -2239,24 +2467,23 @@ class Game:
         """
         判断当前在哪个界面，用于每步前置断言，避免"以为进了"。
         返回 home / chapter_list / weekday_list / battle_list / team / other
+
+        现在内部走 snapshot()，返回的仍是这几个老名字——别的地方还在用，
+        想拿更细的信息（被框挡着、战斗中、入浴）直接用 snapshot()。
         """
-        try:
-            if self.ui_active("Home"):
-                return "home"
-            if self.ui_active("Team"):
-                return "team"
-            sc = self.screens() or []
-            if "StageSelect" not in sc:
-                return "other"
-            st = self.js("__gt.stageState()") or {}
-            if st.get("type") == 2:
+        s = self.snapshot()
+        scr = s.get("screen")
+        if scr == "home":
+            return "home"
+        if scr == "team":
+            return "team"
+        if scr == "stage":
+            if s.get("layer") == "battle":
                 return "battle_list"
-            # 用全部已实例化卡片判断（不只看可见的几张）
-            if self.js("(p)=>__gt.hasCardSub(p)", self.WEEKDAY_RE.pattern):
+            if s.get("layer") == "weekday":
                 return "weekday_list"
             return "chapter_list"
-        except Exception:
-            return "other"
+        return "other"
 
     def weekday_ready(self):
         """
@@ -2492,10 +2719,11 @@ class Game:
         self.log(f"      选中关卡: {title} @({xy[0]:.0f},{xy[1]:.0f})")
         self.page.mouse.click(xy[0], xy[1])
 
+        # 正常 1~2 秒就进编队；以前 1 秒一次、最多等 10 秒，白等太久。
         for _ in range(10):
             if self.ui_active("Team"):
                 return True
-            self.page.wait_for_timeout(1000)
+            self.page.wait_for_timeout(500)
 
         # 没进编队：可能是「出阵条件不满足」（负伤），也可能是资源不足
         block = self.blocked_text()
@@ -2652,14 +2880,14 @@ class Game:
                 if not self.confirm_open():
                     self.log(f"      提示框关掉了（{how}）")
                     return True
-        self.log(f"      ⚠ 提示框关不掉，screens={self.screens()}")
+        self.log(f"      ⚠ 提示框关不掉，界面={self.screen_label()}")
         return False
 
     def start_battle(self):
         """Team 界面点出阵（handler+真实点击双保险，并校验是否开打）"""
         # 注意：不做任何「强制跳转」类清理！战斗/结算进行中绝不能干预。
         if not self.ui_active("Team"):
-            self.log(f"      当前不在编队界面，screens={self.screens()}")
+            self.log(f"      当前不在编队界面，界面={self.screen_label()}")
             return False
 
         for attempt in range(1, 4):
@@ -2706,7 +2934,7 @@ class Game:
                 self._dismiss_hint()
                 return "shortage"
 
-            self.log(f"      第 {attempt} 次出阵后战斗未开始，screens={self.screens()}")
+            self.log(f"      第 {attempt} 次出阵后战斗未开始，界面={self.screen_label()}")
 
         # 三次都没开打：把界面文字写进日志，下次能直接看弹窗到底写了什么
         self.log(f"      !! 出阵一直没开打，界面文字：{self.visible_texts()}")
@@ -3130,23 +3358,39 @@ class Game:
                 continue
 
             # 其它情况：尝试回 Home 再出发
-            self.log(f"      settle{i}: screens={self.screens()} 尝试回 Home")
+            self.log(f"      settle{i}: 界面={self.screen_label()} 尝试回 Home")
             self.to_home(stop_check=stop_check)
             self.to_stage_select(stop_check=stop_check)
         return False
 
 
 
-def find_chrome():
-    """找系统里的 Chrome；没有就用 Edge（Windows 自带，同样支持 CDP）"""
-    cands = [
+def find_chrome(browser="auto", custom_path=""):
+    """
+    找浏览器可执行文件。
+
+    browser：
+      auto   自动：Edge 优先，没有再找 Chrome（Windows 一定带 Edge）
+      edge   只用 Edge
+      chrome 只用 Chrome
+      custom 用 custom_path 指定的 exe（只支持 Chromium 内核，Firefox 不能用这个协议）
+    """
+    chrome = [
         r"C:\Program Files\Google\Chrome\Application\chrome.exe",
         r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
         os.path.expandvars(r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe"),
+    ]
+    edge = [
         r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
         r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+        os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\Edge\Application\msedge.exe"),
     ]
-    for c in cands:
+    b = (browser or "auto").lower()
+    if b == "custom":
+        p = (custom_path or "").strip().strip('"')
+        return p if p and os.path.exists(p) else None
+    order = {"edge": edge, "chrome": chrome}.get(b, edge + chrome)
+    for c in order:
         if os.path.exists(c):
             return c
     return None
@@ -3168,8 +3412,11 @@ def chrome_args(gpu_mode="auto", width=1024, height=600, maximized=False,
         "--no-first-run",
         "--no-default-browser-check",
         # 关掉端侧 AI 模型下载和组件更新，避免 profile 膨胀到几个 GB
+        # 后两个 ms* 是 Edge 私有的省电功能（睡眠标签页、效率模式），
+        # Chrome 不认识这些名字会直接忽略，留着不影响。
         "--disable-features=OptimizationGuideModelDownloading,OptimizationHints,"
-        "CalculateNativeWinOcclusion,IntensiveWakeUpThrottling",
+        "CalculateNativeWinOcclusion,IntensiveWakeUpThrottling,"
+        "msSleepingTabs,msEfficiencyMode",
         "--disable-component-update",
         # 窗口被别的窗口挡住时 Chrome 会把页面当成隐藏：rAF 停、定时器降频，
         # Cocos 的逻辑全挂在 rAF 上，游戏就冻住了。下面三行关掉这些节流。
@@ -3198,7 +3445,8 @@ def chrome_args(gpu_mode="auto", width=1024, height=600, maximized=False,
 
 
 def spawn_chrome(profile_dir=None, port=9222, width=1024, height=600,
-                 maximized=False, headless=False, mute=False, gpu_mode="auto"):
+                 maximized=False, headless=False, mute=False, gpu_mode="auto",
+                 browser="auto", custom_path=""):
     """
     独立启动一个 Chrome（脱离当前进程树），并开启调试端口。
     返回 Popen 对象 —— 注意：之后用 attach() 通过 CDP 接管，
@@ -3206,11 +3454,11 @@ def spawn_chrome(profile_dir=None, port=9222, width=1024, height=600,
     """
     import subprocess
 
-    exe = find_chrome()
+    exe = find_chrome(browser, custom_path)
     if not exe:
-        raise RuntimeError("找不到系统 Chrome，请确认已安装")
+        raise RuntimeError("找不到浏览器：检查设置里的「浏览器」，或改回「自动」")
 
-    profile_dir = str(profile_dir or PROFILE)
+    profile_dir = str(profile_dir or profile_for(browser))
     args = [exe] + chrome_args(
         gpu_mode=gpu_mode, width=width, height=height, maximized=maximized,
         headless=headless, mute=mute, profile=profile_dir, port=port) + [SWITCH]
@@ -3218,6 +3466,77 @@ def spawn_chrome(profile_dir=None, port=9222, width=1024, height=600,
     # DETACHED_PROCESS(0x8) | CREATE_NEW_PROCESS_GROUP(0x200)
     return subprocess.Popen(args, creationflags=0x00000008 | 0x00000200,
                             close_fds=True)
+
+
+# ---------- 登录 ----------
+# 登录页是普通网页表单（https://nijitama.app/login），不是游戏画布：
+#   <input id="email" type="email">、<input id="password" type="password">、
+#   <input type="submit" value="ログイン">
+# 所以直接赋值再点按钮就行，手动操作时那个「点一下才出输入区」的弹窗不用碰。
+LOGIN_EMAIL_SEL = "#email"
+LOGIN_PW_SEL = "#password"
+LOGIN_SUBMIT_SEL = "input[type=submit]"
+
+
+def on_login_page(page) -> bool:
+    """当前是不是停在登录页"""
+    try:
+        return "/login" in (page.url or "").lower()
+    except Exception:
+        return False
+
+
+def auto_login(page, email, password, log=print, stop_check=None) -> str:
+    """
+    自动填登录页并提交。
+    返回 ok / no_cred（没存账号）/ no_form（找不到输入框）/ failed / stopped
+    """
+    if not email or not password:
+        return "no_cred"
+    if not on_login_page(page):
+        return "ok"
+
+    try:
+        page.wait_for_selector(LOGIN_EMAIL_SEL, timeout=15000)
+    except Exception:
+        log("  ⚠ 登录页上没有找到输入框，跳过自动登录")
+        return "no_form"
+
+    log("  检测到登录页，用保存的账号自动登录…")
+    try:
+        page.fill(LOGIN_EMAIL_SEL, email)
+        page.fill(LOGIN_PW_SEL, password)
+    except Exception as e:
+        log("  ⚠ 填账号失败：%s" % str(e)[:80])
+        return "failed"
+
+    try:
+        page.click(LOGIN_SUBMIT_SEL)
+    except Exception:
+        try:
+            page.keyboard.press("Enter")
+        except Exception:
+            return "failed"
+
+    # 最多等 40 秒；提交后页面会跳走
+    for _ in range(40):
+        if stop_check is not None and stop_check():
+            return "stopped"
+        try:
+            page.wait_for_timeout(1000)
+        except Exception:
+            return "failed"
+        if not on_login_page(page):
+            log("  ✓ 登录成功")
+            return "ok"
+
+    hint = ""
+    try:
+        hint = (page.inner_text("body") or "").strip().replace("\n", " ")[:120]
+    except Exception:
+        pass
+    log("  ✗ 自动登录没成功（还停在登录页）" + ("｜页面提示：" + hint if hint else ""))
+    return "failed"
 
 
 def wait_port(port=9222, timeout=40) -> bool:

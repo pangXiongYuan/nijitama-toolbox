@@ -8,7 +8,6 @@ app.py —— にじたま 工具箱（PySide6 深色卡片式界面）
 import hashlib
 import json
 import os
-import shutil
 import socket
 import subprocess
 import sys
@@ -21,14 +20,15 @@ from PySide6.QtGui import (QColor, QDesktopServices, QFont, QIcon, QLinearGradie
                            QPainter, QPainterPath, QPixmap, QTextCursor)
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFrame, QHBoxLayout,
-    QAbstractItemView, QAbstractSpinBox, QGridLayout, QHeaderView, QLabel,
-    QListWidget, QListWidgetItem,
+    QApplication, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFrame,
+    QHBoxLayout, QAbstractItemView, QAbstractSpinBox, QGridLayout, QHeaderView, QLabel,
+    QLineEdit, QListWidget, QListWidgetItem,
     QMainWindow, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSpinBox,
     QStackedWidget, QTableWidget, QTableWidgetItem, QTabWidget, QTextBrowser,
     QVBoxLayout, QWidget,
 )
 
+import account
 import config
 import gamebot
 import paths
@@ -126,11 +126,13 @@ QPushButton#Ghost {
 QPushButton#Ghost:hover { background: #33373e; }
 QPushButton#Ghost:disabled { color: #6b7280; }
 
-QComboBox, QSpinBox, QDoubleSpinBox {
+QComboBox, QSpinBox, QDoubleSpinBox, QLineEdit {
   background: #1e2024; border: 1px solid #32353c; border-radius: 7px;
   padding: 7px 10px; min-height: 22px; color: #e3e6ea;
 }
-QComboBox:hover, QSpinBox:hover, QDoubleSpinBox:hover { border-color: #454a53; }
+QComboBox:hover, QSpinBox:hover, QDoubleSpinBox:hover, QLineEdit:hover { border-color: #454a53; }
+QLineEdit:focus { border-color: #4d7cff; }
+QLineEdit:disabled { color: #6b7280; }
 QComboBox::drop-down { border: none; width: 22px; }
 QSpinBox::up-button, QSpinBox::down-button,
 QDoubleSpinBox::up-button, QDoubleSpinBox::down-button { width: 0px; border: none; }
@@ -259,73 +261,6 @@ QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 
 # 图标路径要用绝对路径：打包后程序所在目录会变
 QSS = QSS.replace("@ASSETS@", str(ASSETS).replace("\\", "/"))
-
-
-def dir_size_mb(path) -> float:
-    """目录占用（MB）"""
-    try:
-        total = 0
-        for root, _dirs, files in os.walk(path):
-            for f in files:
-                try:
-                    total += os.path.getsize(os.path.join(root, f))
-                except OSError:
-                    pass
-        return total / (1024 * 1024)
-    except Exception:
-        return 0.0
-
-
-# 可以安全删除、且不影响游戏流畅度的目录
-# 注意：ShaderCache / GrShaderCache / GPUPersistentCache 故意不在列表里
-#      —— 它们是显卡着色器缓存，删掉不会坏，但下次进战斗会有一小段卡顿
-#      —— 而且总共才 15MB 左右，留着更划算
-CLEANABLE_DIRS = [
-    "Crashpad",                    # 崩溃转储
-    "BrowserMetrics",              # 使用统计
-    "OptGuideManifestModel",       # 端侧 AI 模型（最大头）
-    "optimization_guide_model_store",
-    "component_crx_cache",         # 组件下载缓存
-    "SODALanguagePacks",           # 语音语言包
-    "SODA",
-    "WasmTtsEngine",
-]
-
-
-def profile_usage() -> tuple:
-    """返回 (总占用 MB, [(目录名, MB), ...])"""
-    prof = paths.PROFILE_DIR
-    if not prof.exists():
-        return 0.0, []
-    total = dir_size_mb(prof)
-    items = []
-    for name in CLEANABLE_DIRS:
-        d = prof / name
-        if d.exists():
-            mb = dir_size_mb(d)
-            if mb > 0.05:
-                items.append((name, mb))
-    return total, items
-
-
-def clean_profile() -> tuple:
-    """清理可安全删除的缓存，返回 (释放 MB, 删掉的目录名列表)"""
-    prof = paths.PROFILE_DIR
-    freed = 0.0
-    done = []
-    for name in CLEANABLE_DIRS:
-        d = prof / name
-        if not d.exists():
-            continue
-        mb = dir_size_mb(d)
-        try:
-            shutil.rmtree(d, ignore_errors=True)
-            if not d.exists():
-                freed += mb
-                done.append(name)
-        except Exception:
-            pass
-    return freed, done
 
 
 def app_icon() -> QIcon:
@@ -563,6 +498,43 @@ class HelpOverlay(QWidget):
         self.closed.emit(self.suppress_checked)
 
 
+class LoginProbe(QThread):
+    """启动游戏后看一眼是不是停在登录页，是就用保存的账号登一下"""
+
+    sig_log = Signal(str)
+    sig_done = Signal(bool, str)
+
+    def run(self):
+        email, pw = account.load()
+        if not email or not pw:
+            self.sig_done.emit(True, "")
+            return
+        p = None
+        try:
+            from playwright.sync_api import sync_playwright
+            p = sync_playwright().start()
+            _b, _c, page = gamebot.attach(p, CDP_PORT)
+            if not gamebot.on_login_page(page):
+                self.sig_done.emit(True, "")
+                return
+            st = gamebot.auto_login(page, email, pw, log=self.sig_log.emit)
+            if st == "ok":
+                self.sig_done.emit(True, "")
+            elif st == "no_cred":
+                self.sig_done.emit(True, "")
+            else:
+                self.sig_done.emit(False, "自动登录没成功，请到【设置】里检查账号密码，"
+                                          "或者手动在浏览器窗口里登录一次。")
+        except Exception as e:
+            self.sig_done.emit(False, f"自动登录出错：{str(e)[:120]}")
+        finally:
+            try:
+                if p is not None:
+                    p.stop()
+            except Exception:
+                pass
+
+
 class MainWindow(QMainWindow):
     # 更新检查在后台线程跑，结果用信号送回主线程
     update_found = Signal(dict)
@@ -744,41 +716,32 @@ class MainWindow(QMainWindow):
     def open_project_page(self):
         QDesktopServices.openUrl(QUrl("https://github.com/pangXiongYuan/nijitama-toolbox"))
 
-    # ---------------- 缓存清理 ----------------
-    def _refresh_cache_label(self):
-        """显示 profile 总占用 + 可清理的占用"""
-        try:
-            total, items = profile_usage()
-            cleanable = sum(mb for _n, mb in items)
-            if cleanable >= 1:
-                self.lbl_cache.setText(
-                    f"当前 {total:.0f} MB，可清理 {cleanable:.0f} MB")
-            else:
-                self.lbl_cache.setText(f"当前 {total:.0f} MB，已很干净")
-        except Exception:
-            self.lbl_cache.setText("")
+    def _refresh_browser_item(self):
+        """「自定义」那一项直接显示选中的 exe 名，不另开输入框"""
+        idx = self.cb_browser.findData("custom")
+        if idx < 0:
+            return
+        name = os.path.basename(self._browser_path) if self._browser_path else ""
+        self.cb_browser.setItemText(
+            idx, ("自定义：%s" % name) if name else "自定义…")
 
-    def clean_cache(self):
-        """清理浏览器缓存（不动登录信息）"""
-        if cdp_port_open():
-            DarkMsg.info(
-                self, "请先关闭游戏窗口",
-                "浏览器正在运行，缓存文件被占用，清不掉。\n\n"
-                "请先关掉游戏窗口，再回来点清理。")
+    def _on_browser_changed(self, _i=None):
+        """选中「自定义」当场弹文件选择框；取消就退回原来那个选项"""
+        data = str(self.cb_browser.currentData() or "")
+        if data != "custom":
+            self._prev_browser = data
             return
-        total_before, items = profile_usage()
-        if not items:
-            DarkMsg.info(self, "无需清理", "当前没有可清理的缓存。")
-            self._refresh_cache_label()
+        p, _f = QFileDialog.getOpenFileName(
+            self, "选一个 Chromium 内核的浏览器",
+            self._browser_path or "", "程序 (*.exe)")
+        if not p:
+            self.cb_browser.blockSignals(True)
+            self.cb_browser.setCurrentIndex(
+                max(0, self.cb_browser.findData(self._prev_browser)))
+            self.cb_browser.blockSignals(False)
             return
-        freed, done = clean_profile()
-        self.append_log(f">>> 清理缓存：释放 {freed:.0f} MB（{', '.join(done) or '无'}）")
-        self._refresh_cache_label()
-        DarkMsg.info(
-            self, "清理完成",
-            f"释放 {freed:.0f} MB\n\n"
-            f"删除了：{', '.join(done)}\n\n"
-            "登录状态和游戏数据没有动。")
+        self._browser_path = p
+        self._refresh_browser_item()
 
     def _open_help(self, first_run=False):
         """打开内置帮助面板（覆盖在主窗口上，不另开窗口）"""
@@ -1160,17 +1123,44 @@ class MainWindow(QMainWindow):
         cupd.add_right(self.sw_update)
         v.addWidget(cupd)
 
-        # 清理浏览器缓存（AI 模型、语言包、崩溃日志等占空间的东西）
-        self.card_clean = Card("power", "清理浏览器缓存")
-        self.lbl_cache = QLabel("")
-        self.lbl_cache.setObjectName("CardSub")
-        self.card_clean.add_right(self.lbl_cache)
-        self.btn_clean = QPushButton("清理")
-        self.btn_clean.setObjectName("Ghost")
-        self.btn_clean.clicked.connect(self.clean_cache)
-        self.card_clean.add_right(self.btn_clean)
-        v.addWidget(self.card_clean)
-        QTimer.singleShot(50, self._refresh_cache_label)
+        cbr = Card("settings", "浏览器")
+        self.cb_browser = QComboBox()
+        for key, label in gamebot.BROWSERS:
+            self.cb_browser.addItem(label, key)
+        self._browser_path = str(self.cfg.get("browser_path") or "")
+        self._prev_browser = str(self.cfg.get("browser") or "edge")
+        self.cb_browser.blockSignals(True)
+        self.cb_browser.setCurrentIndex(
+            max(0, self.cb_browser.findData(self._prev_browser)))
+        self.cb_browser.blockSignals(False)
+        self.cb_browser.setToolTip(
+            "自动：Edge 优先，没有再找 Chrome（Windows 一般都有 Edge）\n"
+            "Edge / Chrome：只用指定的那个\n"
+            "自定义：选中后直接弹文件选择框，挑 Chromium 内核的 exe\n"
+            "         （Brave、Vivaldi、Chromium…；Firefox 不行）")
+        cbr.add_right(self.cb_browser)
+        v.addWidget(cbr)
+        self._refresh_browser_item()
+        self.cb_browser.currentIndexChanged.connect(self._on_browser_changed)
+
+        cal = Card("settings", "自动登录")
+        _mail, _pw = account.load()
+        self.ed_email = QLineEdit(_mail)
+        self.ed_email.setPlaceholderText("登录邮箱")
+        self.ed_email.setFixedWidth(210)
+        cal.add_right(self.ed_email)
+        self.ed_pw = QLineEdit("")
+        self.ed_pw.setEchoMode(QLineEdit.Password)
+        self.ed_pw.setPlaceholderText("密码（已保存，留空不改）" if _pw else "密码")
+        self.ed_pw.setFixedWidth(160)
+        cal.add_right(self.ed_pw)
+
+        self.btn_save_acc = QPushButton("保存")
+        self.btn_save_acc.setObjectName("Ghost")
+        self.btn_save_acc.setToolTip("只存这一行的登录账号；跟下面「保存设置」互不影响")
+        self.btn_save_acc.clicked.connect(self.save_account)
+        cal.add_right(self.btn_save_acc)
+        v.addWidget(cal)
 
         save = QPushButton("保存设置")
         save.setObjectName("Primary")
@@ -1343,7 +1333,10 @@ class MainWindow(QMainWindow):
         return sel
 
     def _save_selected(self, sel: list):
-        config.set_entry_selected(self.cfg, self._entry_key(), list(sel))
+        entry = self._entry_key()
+        config.set_entry_selected(self.cfg, entry, list(sel))
+        # 记一笔「用户自己动过勾选」，重启后别拿池子把勾选全选盖掉
+        config.get_entry(self.cfg, entry)["picked"] = True
         config.save(self.cfg)
 
     def _refresh_plan_text(self):
@@ -1547,9 +1540,11 @@ class MainWindow(QMainWindow):
         self._fill_plan()
 
     # ---- 读取 ----
-    def _need_game(self, what: str) -> bool:
+    def _need_game(self, what: str, silent: bool = False) -> bool:
         if cdp_alive():
             return True
+        if silent:
+            return False
         DarkMsg.info(
             self, "需要先打开游戏",
             f"读取{what}要连上游戏：\n"
@@ -1574,9 +1569,9 @@ class MainWindow(QMainWindow):
         self.lw.sig_done.connect(self._on_list_done)
         self.lw.start()
 
-    def read_stages_list(self):
+    def read_stages_list(self, silent: bool = False):
         entry = self._entry_key()
-        if not self._need_game("关卡列表") or self._busy():
+        if not self._need_game("关卡列表", silent=silent) or self._busy():
             return
         from worker import ListWorker
         chapter = {} if entry not in CHAPTERED else (self.cb_chapter.currentData() or {})
@@ -1592,6 +1587,18 @@ class MainWindow(QMainWindow):
         self.lw = ListWorker(self.cfg, kind, entry=entry, chapter=chapter, parent=self)
         self.lw.sig_done.connect(self._on_list_done)
         self.lw.start()
+
+    def _sync_stages_silent(self):
+        """勾选和今天的名单对不上时，静默从游戏读一次关卡名，把勾选对回去"""
+        if not getattr(self, "_stage_sync", False):
+            return
+        if self.worker and self.worker.isRunning():
+            return
+        if not cdp_alive():
+            self.append_log(">>> 游戏还没开，勾选等开刷前核对时再对")
+            return
+        self.append_log(">>> 自动读一次曜日关卡名，把勾选对回去…")
+        self.read_stages_list(silent=True)
 
     def refresh_stages(self):
         """兼容旧按钮/提醒逻辑：按当前入口读该读的那一层"""
@@ -1635,6 +1642,32 @@ class MainWindow(QMainWindow):
         if entry == "weekday":
             e["stages"] = data
             e["day"] = game_day()
+            if getattr(self, "_stage_sync", False):
+                # 勾选的名字和池子对不上（换了语言/池子更新），现在手里有游戏的真名单了，
+                # 先按名字对，对不上按关卡顺序对，次数原样保留。
+                self._stage_sync = False
+                prev = [s for s in (e.get("stages_prev") or []) if isinstance(s, dict)]
+                by_key = {(s.get("title"), s.get("sub", "")): s for s in data}
+                pos = {}
+                for i, s in enumerate(prev):
+                    pos.setdefault((s.get("title"), s.get("sub", "")), i)
+                new_sel = []
+                for s in (e.get("selected") or []):
+                    if not isinstance(s, dict):
+                        continue
+                    hit = by_key.get((s.get("title"), s.get("sub", "")))
+                    if hit is None:
+                        i = pos.get((s.get("title"), s.get("sub", "")))
+                        if i is not None and i < len(data):
+                            hit = data[i]
+                    if hit is not None:
+                        new_sel.append({"title": hit["title"], "sub": hit.get("sub", ""),
+                                        "times": max(1, int(s.get("times", 1) or 1))})
+                if new_sel:
+                    e["selected"] = new_sel
+                    self.append_log(
+                        f">>> 勾选已按游戏里的关卡名对上 {len(new_sel)} 关（次数保留）")
+                e.pop("stages_prev", None)
         else:
             e.setdefault("stage_lists", {})[config.ckey(e.get("chapter"))] = data
             # 重读后把已勾的关卡过滤一遍（关卡可能变了）
@@ -1699,16 +1732,40 @@ class MainWindow(QMainWindow):
         if pool:
             if old_day and old_day != today:
                 self.append_log(f">>> 游戏日变了（{old_day} → {today}），按曜日池子重填")
+            prev_stages = list(wk.get("stages") or [])
             wk["stages"] = pool
-            wk["selected"] = [{"title": s["title"], "sub": s["sub"], "times": 1}
-                              for s in pool]
+            # 勾选按「用户挑的」走，别每次都全选一遍。
+            # 以前这里一律全选，重启一次就把手上挑好的关卡盖掉了。
+            if old_day and old_day != today:
+                wk["picked"] = False          # 新的一天，池子重新填
+            keys = {(s.get("title", ""), s.get("sub", "")) for s in pool}
+            keep = [s for s in (wk.get("selected") or [])
+                    if isinstance(s, dict)
+                    and (s.get("title", ""), s.get("sub", "")) in keys]
+            old_sel = [s for s in (wk.get("selected") or []) if isinstance(s, dict)]
+            if keep:
+                wk["selected"] = keep         # 今天挑过的照旧，次数也保留
+            elif old_sel and wk.get("picked"):
+                # 名字一个都对不上（换了语言、池子更新）：勾选先留着，
+                # 记住旧名单的顺序，稍后拿游戏里的真名单按顺序对回去
+                wk["stages_prev"] = prev_stages
+                wk["selected"] = old_sel
+                self._stage_sync = True
+            elif wk.get("picked"):
+                wk["selected"] = []           # 用户主动全取消过，别自动又勾上
+            else:
+                wk["selected"] = [{"title": s["title"], "sub": s["sub"], "times": 1}
+                                  for s in pool]
             wk["day"] = today
             wk["source"] = "pool"
             self.cfg["weekday_remind_day"] = today
             config.save(self.cfg)
             self.append_log(
                 f">>> 已按曜日池子填好今天的 {len(pool)} 关（{weekdaylog.day_name()}），"
-                f"不用点刷新；开刷前会再和游戏里的实际名单核一次")
+                f"勾选保留 {len(wk['selected'])} 关；开刷前会再和游戏里的实际名单核一次")
+            if getattr(self, "_stage_sync", False):
+                self.append_log(">>> 勾选的名字和今天的名单对不上，稍后自动从游戏读一次对回去")
+                QTimer.singleShot(1500, self._sync_stages_silent)
             if self._entry_key() == "weekday":
                 self._show_chapter_row()      # 顺带把「金曜日（周五）」刷成今天
                 self._fill_stages()
@@ -1917,6 +1974,8 @@ class MainWindow(QMainWindow):
             "headless": self.sw_headless.isChecked(),
             "sound": self.sw_sound.isChecked(),
             "gpu_mode": self.cb_gpu.currentData(),
+            "browser": self.cb_browser.currentData() or "edge",
+            "browser_path": self._browser_path,
             "bath_auto": True,        # 恒定开：负伤自动入浴不再做成开关
             "tamamori_order": self.cb_tm_order.currentData() or "count",
             "tamamori_kind_order": list(self.cb_tm_kind.currentData() or ["small", "mid"]),
@@ -1963,24 +2022,59 @@ class MainWindow(QMainWindow):
         self.append_log(">>> 正在重启程序…")
         QTimer.singleShot(300, QApplication.instance().quit)
 
+    def save_account(self, quiet=False):
+        """
+        只存登录账号：邮箱永远存，密码留空表示「不改动已存的」。
+        以前没密码就整个不存，只填邮箱的人等于什么都没保存。
+        """
+        email = self.ed_email.text().strip()
+        pw = self.ed_pw.text()
+        try:
+            account.save(email, pw)
+        except Exception as e:
+            DarkMsg.warn(self, "保存失败", f"账号没存进去：\n{e}")
+            return
+        _m, _p = account.load()
+        if _p:
+            self.ed_pw.clear()
+            self.ed_pw.setPlaceholderText("密码（已保存，留空不改）")
+            self.append_log(f">>> 登录账号已保存：{_m}（Windows 加密，只有这台电脑能解开）")
+            if not quiet:
+                self.statusBar().showMessage("账号已保存", 3000)
+        else:
+            self.append_log(">>> 邮箱记住了，但还没填密码——自动登录必须要密码")
+            if not quiet:
+                DarkMsg.info(self, "还差密码",
+                             "邮箱已经保存好了。\n\n"
+                             "要自动登录，还需要在密码框里填一次密码，再点一次「保存」。")
+
     def save_settings(self):
         self._collect_cfg()
         config.save(self.cfg)
+        # 顺手把账号也存一下（用户改了邮箱没单独点保存时兜底）
+        if self.ed_email.text().strip() or self.ed_pw.text():
+            self.save_account(quiet=True)
         self._refresh_run_cfg()
         self.statusBar().showMessage("设置已保存", 3000)
 
     def open_game(self):
-        from gamebot import chrome_args, find_chrome
-        exe = find_chrome()
+        from gamebot import chrome_args, find_chrome, profile_for
+        _browser = str(self.cb_browser.currentData() or "edge")
+        _custom = self._browser_path
+        exe = find_chrome(_browser, _custom)
         if not exe:
-            DarkMsg.warn(self, "找不到浏览器", "需要系统里装有 Chrome 或 Edge。")
+            DarkMsg.warn(
+                self, "找不到浏览器",
+                "按当前设置没找到浏览器。\n\n"
+                "「自动」会用 Edge，其次 Chrome；\n"
+                "「自定义」只支持 Chromium 内核（Firefox 玩不了这个协议）。")
             return
         if cdp_alive():
             self.statusBar().showMessage("游戏窗口已经在运行了", 4000)
             self._refresh_conn()
             return
         key, w_, h_, maximized = self._preset()
-        profile = str(HERE / "profile")
+        profile = profile_for(_browser)
         # 启动参数只有 gamebot.chrome_args 一份，避免两边不一致
         args = chrome_args(
             gpu_mode=self.cb_gpu.currentData(),
@@ -2011,6 +2105,27 @@ class MainWindow(QMainWindow):
         self._launch_deadline = time.time() + 45
         self._poll_launch()
 
+    def _auto_login_bg(self):
+        """启动游戏后，停在登录页就用保存的账号登一下（后台线程，不卡界面）"""
+        email, pw = account.load()
+        if not email or not pw or not cdp_alive():
+            return
+        # 正在刷本时别插一脚，两个 Playwright 抢同一个窗口容易出事
+        if self.worker and self.worker.isRunning():
+            return
+        busy = getattr(self, "_login_probe", None)
+        if busy is not None and busy.isRunning():
+            return
+        self._login_probe = LoginProbe(self)
+        self._login_probe.sig_log.connect(self.append_log)
+        self._login_probe.sig_done.connect(self._on_login_probe_done)
+        self._login_probe.start()
+
+    def _on_login_probe_done(self, ok, msg):
+        if msg:
+            self.append_log("!! " + msg)
+            DarkMsg.warn(self, "自动登录失败", msg)
+
     def _poll_launch(self):
         """轮询等待浏览器调试端口就绪"""
         if cdp_alive():
@@ -2019,6 +2134,8 @@ class MainWindow(QMainWindow):
             self.append_log(">>> 游戏窗口已就绪")
             self.statusBar().showMessage("游戏窗口已启动", 5000)
             self._refresh_conn()
+            # 停一会儿再判断要不要自动登录：页面还在加载时 URL 还没跳到 /login
+            QTimer.singleShot(7000, self._auto_login_bg)
             return
         if time.time() > getattr(self, "_launch_deadline", 0):
             self.btn_launch.setEnabled(True)

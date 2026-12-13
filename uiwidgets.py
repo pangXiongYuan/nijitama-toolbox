@@ -26,6 +26,22 @@ ASSETS = paths.ASSETS_DIR
 CDP_PORT = 9222
 
 
+def cdp_port_open(port: int = CDP_PORT) -> bool:
+    """
+    调试端口有没有人在听——用来判断「游戏窗口还在不在」。
+
+    ConnProbe 里一直调的是这个名字，但文件里没有实现（重构时漏了），
+    异常被 except 吞掉，界面上就永远显示「未检测到」。
+    """
+    import socket
+    s = socket.socket()
+    s.settimeout(0.6)
+    try:
+        return s.connect_ex(("127.0.0.1", port)) == 0
+    finally:
+        s.close()
+
+
 _ICON_CACHE = {}
 
 

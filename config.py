@@ -14,7 +14,7 @@ HERE = paths.HERE
 DATA = paths.DATA_DIR
 CFG_FILE = DATA / "config.json"
 
-CONFIG_VERSION = 2
+CONFIG_VERSION = 3
 
 DEFAULTS = {
     "config_version": CONFIG_VERSION,
@@ -31,6 +31,8 @@ DEFAULTS = {
     "sound": True,             # 启动时打开声音（无头模式强制静音）
     "gpu": True,               # 旧字段，只为兼容老配置，读的时候由 gpu_mode 覆盖
     "gpu_mode": "auto",        # auto=交给 Chrome / force=强制独显 D3D11 / swiftshader=软件渲染
+    "browser": "edge",         # auto / edge / chrome / custom（新用户默认 Edge）
+    "browser_path": "",        # browser=custom 时的 exe 路径
     "window_mode": "small",    # small=小窗口(960x540) / max=全屏最大化
     "show_help_on_start": True,   # 启动时是否自动弹出帮助（勾选不再提示后为 False）
     "weekday_remind_day": "",  # 哪天已经弹过「该刷新曜日任務」的提醒
@@ -61,6 +63,13 @@ def load() -> dict:
     if (not saved.get("config_version")) or ("stage_type" in cfg):
         cfg = _migrate(cfg)
         save(cfg)
+    # 浏览器设置是后来加的：老配置里没有这一项，就保持原来「Chrome 优先」的习惯，
+    # 别让升级一下就把人的登录目录换掉；全新配置才用 DEFAULTS 里的 Edge。
+    if saved and ("browser" not in saved):
+        cfg["browser"] = "chrome"
+    if saved and saved.get("config_version") != CONFIG_VERSION:
+        cfg["config_version"] = CONFIG_VERSION
+        save(cfg)
     return cfg
 
 
@@ -79,7 +88,7 @@ def get_entry(cfg: dict, entry: str) -> dict:
     entries = cfg.setdefault("entries", {})
     e = entries.setdefault(entry, {})
     for k, v in (("chapters", []), ("chapter", {}), ("stage_lists", {}),
-                 ("selected", {}), ("stages", []), ("day", "")):
+                 ("selected", {}), ("stages", []), ("day", ""), ("picked", False)):
         e.setdefault(k, v)
     return e
 

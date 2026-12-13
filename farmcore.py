@@ -10,13 +10,26 @@ import time
 
 
 def ensure_battle_list(g, log, entry="junreki", chapter=None, stop_check=None) -> bool:
-    """确保处在「关卡列表」上（stop_check 为真时直接放弃）"""
+    """
+    确保处在「关卡列表」上（stop_check 为真时直接放弃）。
+
+    每一轮开头先拍界面快照再看层。以前只查「StageSelect 在不在」，
+    人停在编队 / 入浴 / 报告书上就当成「不在选关」直接返回 False，
+    上层只好整条链路重新导航一遍——明明退一层就能接着刷。
+    """
     if stop_check is not None and stop_check():
         return False
-    if not g.ui_active("StageSelect"):
-        return False
+    snap = g.snapshot()
+    if snap.get("screen") != "stage":
+        log("  当前界面：%s，先导航到选关" % g.screen_label(snap))
+        if not g.ensure_stage_select(log=log, stop_check=stop_check):
+            log("  走不到选关界面")
+            return False
+        snap = g.snapshot()
 
     if entry == "weekday":
+        if snap.get("layer") == "weekday" and g.weekday_ready():
+            return len(g.weekday_cards()) > 0
         if not g.open_weekday(stop_check=stop_check):
             return False
         return len(g.weekday_cards()) > 0
@@ -70,9 +83,9 @@ def run_once(g, idx: int, stage, log, stop_check=None, entry="junreki",
             return "shortage"
         n = g.last_card_count()
         if n == 0:
-            log(f"  [{idx}] 列表里没有卡片（这一话可能还没有可打的战场）screens={g.screens()}")
+            log(f"  [{idx}] 列表里没有卡片（这一话可能还没有可打的战场）界面={g.screen_label()}")
             return "no_cards"
-        log(f"  [{idx}] 进关卡失败（列表 {n} 张卡，点了没进编队）screens={g.screens()}")
+        log(f"  [{idx}] 进关卡失败（列表 {n} 张卡，点了没进编队）界面={g.screen_label()}")
         g.shot(f"err{idx}_enter")
         return "click_dead"
 
@@ -120,11 +133,11 @@ def run_once(g, idx: int, stage, log, stop_check=None, entry="junreki",
     if outcome == "chapterend":
         if g.choose_stay():
             return "ok"
-        log(f"  [{idx}] 留选关失败 screens={g.screens()}")
+        log(f"  [{idx}] 留选关失败 界面={g.screen_label()}")
         g.shot(f"err{idx}_notstage")
         return "failed"
     if outcome == "no_start":
-        log(f"  [{idx}] 战斗没能开始 screens={g.screens()}")
+        log(f"  [{idx}] 战斗没能开始 界面={g.screen_label()}")
         g.shot(f"err{idx}_nostart")
         return "failed"
     if outcome == "hang":

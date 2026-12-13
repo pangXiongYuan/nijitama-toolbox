@@ -90,33 +90,33 @@ class ListWorker(QThread):
             page.set_default_timeout(20000)
             self._log(f"已连接，当前页面: {page.url}")
 
+            if gamebot.on_login_page(page):
+                _st = gamebot.auto_login(page, *_acc(), log=self._log)
+                if _st == "failed":
+                    self.sig_done.emit([], "自动登录失败：账号或密码不对，请到【设置】里改。")
+                    return
             g = Game(page, log=self._log)
             g.release_mouse()          # 清掉上一次可能残留的按下
             ok = g.boot(reuse=True)
-            self._log(f"boot={ok} 当前界面={g.screens()}")
+            self._log(f"boot={ok} 当前界面={g.screen_label()}")
             if not ok:
                 self.sig_done.emit([], "游戏未就绪（引擎没加载出来）")
                 return
 
-            # 逐级导航到关卡选择
-            if not g.ui_active("StageSelect"):
-                if not g.ui_active("Home"):
-                    self._log("不在主页，尝试进入主页…")
-                    if not g.to_home():
-                        self._log(f"进主页失败，界面={g.screens()}")
-                        self.sig_done.emit([], f"停在非主界面：{g.screens()}\n"
-                                               "请先在游戏里点进主界面（有出陣按钮那页）")
-                        return
-                self._log("从主页出发进关卡选择…")
-                if not g.to_stage_select():
-                    self._log(f"进关卡选择失败，界面={g.screens()}")
-                    self.sig_done.emit([], f"进不了关卡选择：{g.screens()}")
-                    return
+            # 逐级导航到关卡选择。先拍一眼界面快照：停在编队 / 入浴 / 报告书上
+            # 也能一层层退出来，不用先回主页绕一圈（PROGRESS 坑 #30、#34）。
+            self._log("当前界面：" + g.screen_label())
+            if not g.ensure_stage_select(log=self._log):
+                self._log(f"没走到选关，界面={g.screen_label()}")
+                self.sig_done.emit([], f"停在非选关界面：{g.screen_label()}\n"
+                                       "请先在游戏里点进主界面（有出陣按钮那页）")
+                return
+            self._log("已在选关：" + g.screen_label())
 
             if is_wd:
                 self._log("已在关卡选择，进入曜日任務…")
                 if not g.open_weekday():
-                    self._log(f"进不了曜日任務列表，界面={g.screens()}")
+                    self._log(f"进不了曜日任務列表，界面={g.screen_label()}")
                     self.sig_done.emit([], "没能进入曜日任務列表。\n"
                                            "请确认游戏里那个曜日任務图标是亮的（已解锁）。")
                     return
@@ -143,7 +143,7 @@ class ListWorker(QThread):
                 self._log(f"读取「{name}」的章节列表…")
                 out = g.read_chapters(self.entry)
                 if not out:
-                    self.sig_done.emit([], f"没读到「{name}」的章节。当前界面：{g.screens()}")
+                    self.sig_done.emit([], f"没读到「{name}」的章节。当前界面：{g.screen_label()}")
                     return
             else:
                 name = gamebot.ENTRY_NAME.get(self.entry, self.entry)
@@ -152,7 +152,7 @@ class ListWorker(QThread):
                 out = g.read_stages(self.entry, ctitle, self.chapter.get("sub", ""))
                 if not out:
                     self.sig_done.emit([], f"「{ctitle}」里没读到关卡。\n"
-                                           f"当前界面：{g.screens()}")
+                                           f"当前界面：{g.screen_label()}")
                     return
 
             self._log("读到的前几条：")
@@ -204,7 +204,7 @@ class HomeWorker(QThread):
                 self.sig_done.emit(False, "游戏未就绪")
                 return
             ok = g.to_home(timeout=120)
-            self.sig_done.emit(ok, "已回到主界面" if ok else f"当前：{g.screens()}")
+            self.sig_done.emit(ok, "已回到主界面" if ok else f"当前：{g.screen_label()}")
         except Exception as e:
             self.sig_done.emit(False, str(e))
         finally:
@@ -213,6 +213,15 @@ class HomeWorker(QThread):
                     pw.stop()
             except Exception:
                 pass
+
+
+def _acc():
+    """读加密保存的账号密码；没存过就是空字符串"""
+    try:
+        import account
+        return account.load()
+    except Exception:
+        return "", ""
 
 
 class BotWorker(QThread):
@@ -327,7 +336,10 @@ class BotWorker(QThread):
                     headless = bool(cfg.get("headless", False))
                     # 无头模式强制静音
                     mute = headless or not bool(cfg.get("sound", True))
-                    spawn_chrome(profile_dir=PROFILE, port=port,
+                    _browser = str(cfg.get("browser") or "edge")
+                    spawn_chrome(profile_dir=None, port=port,
+                                 browser=_browser,
+                                 custom_path=str(cfg.get("browser_path") or ""),
                                  width=int(cfg.get("width", 1024)),
                                  height=int(cfg.get("height", 600)),
                                  maximized=bool(cfg.get("maximized", False)),
@@ -343,6 +355,16 @@ class BotWorker(QThread):
             g = Game(page, log=log)
             self.g = g
             g.release_mouse()          # 清掉上一次可能残留的按下
+
+            # 未登录就先试一下自动登录（设置页里存了账号才走这条）
+            if gamebot.on_login_page(page):
+                _st = gamebot.auto_login(page, *_acc(), log=log,
+                                         stop_check=self._stopped)
+                if _st == "failed":
+                    self.sig_done.emit(
+                        "自动登录失败：账号或密码不对。请到【设置】里改一下，"
+                        "或者手动在浏览器窗口里登录一次。", 0)
+                    return
 
             # 未登录检测：直接给友好提示，不要干等 2 分钟
             if "/login" in (page.url or "").lower():
@@ -367,19 +389,15 @@ class BotWorker(QThread):
                 self.sig_done.emit("已停止", 0)
                 return
 
-            # 已经在关卡界面就不用再回主页绕一圈
-            if not g.ui_active("StageSelect"):
-                status("进入主页…")
-                if not g.ui_active("Home"):
-                    if not g.to_home():
-                        self.sig_done.emit(f"未进入主页：{g.screens()}", 0)
-                        return
-                status("进入关卡列表…")
-                if not g.to_stage_select(stop_check=self._stopped):
-                    self.sig_done.emit(f"未进入关卡选择：{g.screens()}", 0)
-                    return
-            else:
-                log("已经在关卡选择界面，直接开始")
+            # 点「开始刷本」这一下：先看清现在停在哪个界面，再决定下一步做什么。
+            # 以前只问一句「在不在 StageSelect」，人停在编队 / 入浴 / 报告书 / 公告上
+            # 就一股脑走 to_home，而 to_home 碰到不认识的子界面会去等一个不存在的
+            # 「開始」按钮，白等 80 秒才失败（PROGRESS 坑 #30、#34）。
+            status("检查当前界面…")
+            if not g.ensure_stage_select(log=log, stop_check=self._stopped):
+                self.sig_done.emit(f"没走到选关界面：{g.screen_label()}", 0)
+                return
+            log("  已到选关：" + g.screen_label())
             if not stages:
                 self.sig_done.emit("还没选关卡。先在刷本页选「话」和关卡（可以勾多关，"
                                    "按列表顺序轮着刷）", 0)
@@ -399,12 +417,29 @@ class BotWorker(QThread):
                     except Exception:
                         cards = []
                     if cards:
-                        times = {(s.get("title"), s.get("sub")): s.get("times", 1)
-                                 for s in stages}
-                        stages = [{"title": c["title"], "sub": c.get("sub", ""),
-                                   "times": times.get((c["title"], c.get("sub", "")), 1),
-                                   "idx": c.get("idx", i)}
-                                  for i, c in enumerate(cards)]
+                        # 只把勾过的关卡换成游戏里的实际条目（名字 + 卡片位置 idx），
+                        # 别把游戏里的全部关卡塞进计划——那会把「只勾 1 关」变成「全刷一遍」。
+                        by_key, by_title = {}, {}
+                        for i, c in enumerate(cards):
+                            by_key.setdefault((c.get("title"), c.get("sub", "")), (i, c))
+                            by_title.setdefault(c.get("title"), (i, c))
+                        new_stages, miss = [], []
+                        for s in stages:
+                            hit = by_key.get((s.get("title"), s.get("sub", "")))
+                            if hit is None:
+                                hit = by_title.get(s.get("title"))
+                            if hit is None:
+                                miss.append(s.get("title", ""))
+                                new_stages.append(s)      # 对不上就照原样，不改用户的计划
+                                continue
+                            i, c = hit
+                            new_stages.append({"title": c["title"],
+                                               "sub": c.get("sub", ""),
+                                               "times": s.get("times", 1),
+                                               "idx": c.get("idx", i)})
+                        stages = new_stages
+                        if miss:
+                            log("这几关游戏里没对上，照原样点：" + "、".join(miss))
                         log("已按游戏里的实际名单核对：%d 关" % len(stages))
                         try:
                             weekdaylog.record([{"title": s["title"], "sub": s["sub"]}
@@ -416,7 +451,7 @@ class BotWorker(QThread):
             else:
                 if not g.to_battle_list(entry=entry, chapter_title=ctitle,
                                         chapter_sub=csub, stop_check=self._stopped):
-                    self.sig_done.emit(f"未进入战场列表：{g.screens()}", 0)
+                    self.sig_done.emit(f"未进入战场列表：{g.screen_label()}", 0)
                     return
 
             # 把「每关刷几次」摊平成一条顺序队列：A×3 B×2 → A A A B B
@@ -623,7 +658,7 @@ class BotWorker(QThread):
                 return
 
             # 正常结束：不主动回主页（这一步容易卡住，直接去掉）
-            log(f"刷本结束，游戏停在：{g.screens()}")
+            log(f"刷本结束，游戏停在：{g.screen_label()}")
 
             if after == "close":
                 status("关闭游戏窗口…")
