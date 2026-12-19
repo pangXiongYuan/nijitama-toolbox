@@ -45,7 +45,7 @@ def cdp_port_open(port: int = CDP_PORT) -> bool:
 _ICON_CACHE = {}
 
 
-def svg_pixmap(name: str, size: int = 20, color: str = "#c9cdd4") -> QPixmap:
+def svg_pixmap(name: str, size: int = 20, color: str = "#95a0b0") -> QPixmap:
     key = (name, size, color)
     if key in _ICON_CACHE:
         return _ICON_CACHE[key]
@@ -149,6 +149,13 @@ class CheckList(QListWidget):
                                  else Qt.Checked)
                 return              # 不调父类：没有选中，就不会自动滚动
         super().mousePressEvent(e)
+
+    def wheelEvent(self, e):
+        """鼠标在关卡列表上只滚列表，滚到尽头也别带动外层整页"""
+        sb = self.verticalScrollBar()
+        if sb is not None and sb.maximum() > sb.minimum():
+            super().wheelEvent(e)
+        e.accept()
 
 
 class ChipSpinBox(QSpinBox):
@@ -283,7 +290,7 @@ class Card(QFrame):
         self._clickable = clickable
         if clickable:
             self.setCursor(Qt.PointingHandCursor)
-            self.setStyleSheet("QFrame#Card:hover { background: #2a2d33; }")
+            self.setProperty("clickable", True)
 
         lay = QHBoxLayout(self)
         lay.setContentsMargins(16, 14, 16, 14)

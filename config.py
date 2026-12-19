@@ -18,6 +18,7 @@ CONFIG_VERSION = 3
 
 DEFAULTS = {
     "config_version": CONFIG_VERSION,
+    "ui_theme": "dark",        # dark=深色 / glass=半透明 / light=亮色
     "entry": "junreki",        # junreki / ayakashi / summer / weekday
     "entries": {},             # 每个入口的缓存，用 get_entry() 取
     "lang_mode": "auto",       # auto=双语容忍 / ja=日文 / zh=中文（已装汉化）

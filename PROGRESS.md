@@ -1,7 +1,7 @@
 # にじたま 工具箱 —— 项目交接文档
 
 > 给「重新开始一个会话的 AI」看。
-> 最后更新：2026-12-13，版本 **1.12.0**
+> 最后更新：2026-12-19，版本 **1.13.0**
 > 新会话请先读完这份 + `CHANGELOG.md` 最近十来个版本，就能直接接手；更早的历史在 `CHANGELOG-旧版本.md`，不用读。
 
 ---
@@ -307,6 +307,19 @@ Cocos 的逻辑全挂在 rAF 上，于是一起冻住。
 
 ---
 
+### 18. Fluent 界面与主题（1.13.0 起）
+
+- 主窗口无边框 + 半透明（`Qt.FramelessWindowHint` + `WA_TranslucentBackground`），
+  `TitleBar` 自己处理拖动和最小化/最大化/关闭
+- 颜色集中在 `THEMES`（dark / glass / light）和 `QSS_TEMPLATE`，`build_qss()` 生成样式；
+  切换主题写 `config.ui_theme` 并 `QApplication.setStyleSheet`
+- 左侧 `SidePane` 导航（主页 / 任务 / 设置 / 日志）；任务页顶部 `_farm_tab_btns` +
+  `_farm_pages` 三个子选项卡
+- 嵌套滚动：`CheckList.wheelEvent` 和 `InnerScrollArea.wheelEvent` 吃掉滚轮，不带动整页
+- `ui_samples/` 只是界面样品，不打包
+
+---
+
 ## 五、踩过的坑（别再踩）
 
 | # | 坑 | 修法 |
@@ -512,12 +525,20 @@ Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" |
 
 ---
 
-## 十二、交接状态（2026-12-13）
+## 十二、交接状态（2026-12-19）
 
-**当前**：版本 **1.12.0**，**已打包、已发版**。
-tag `v1.12.0`，Release 上两个 zip 都在；线上最新就是这版。
+**当前**：版本 **1.13.0**，**已打包、已发版**。
+tag `v1.13.0`，Release 上两个 zip 都在；线上最新就是这版。
 
-**1.12.0 改了什么**（细节见 CHANGELOG）
+**1.13.0 改了什么**（细节见 CHANGELOG）
+
+- 全新 Fluent 风格界面：左侧导航（主页 / 任务 / 设置 / 日志），无边框窗口 + 自绘标题栏
+- 深色 / 半透明 / 亮色三套主题，默认深色，切换记在 `config.json` 的 `ui_theme`
+- 任务页顶部子选项卡：任务 / 运行设置 / 最近日志；运行控制卡片压成两行
+- 关卡列表和刷本计划各自滚轮；计划框与关卡列表同宽；关卡列表固定高度 132
+- 修入浴满槽等待、出阵拦截原因误判、魂守逐个装 0 个 / 按种类不换档、曜日不再自动勾选等
+
+**1.12.0 改了什么**（历史记录）
 
 - 界面快照 `Game.snapshot()` + `ensure_stage_select()`：刷本前和每轮开头先认界面，
   停在编队 / 入浴 / 报告书 / 公告上能自己退回来（机制见第四节第 15 条）
@@ -532,17 +553,17 @@ tag `v1.12.0`，Release 上两个 zip 都在；线上最新就是这版。
 **下次发版**：重打包 → `make_release_zip.py` → 按本节下面的 API 流程推代码、
 建 tag、传两个 zip（update 必须带 `docs/使用说明.txt` + `docs/功能说明.md`）。
 
-打包产物（1.12.0，2026-12-13 构建）：
+打包产物（1.13.0，2026-12-19 构建）：
 
 | 文件 | 大小 | 说明 |
 |---|---|---|
-| `dist/nijitama-toolbox/` | 228 MB | onedir 产物目录 |
-| `dist/nijitama-toolbox-v1.12.0-full.zip` | 88.59 MB | 整包，第一次用下这个 |
-| `dist/nijitama-toolbox-v1.12.0-update.zip` | 5.49 MB | exe + docs 两份说明，老用户覆盖即更新 |
+| `dist/nijitama-toolbox/` | 224.7 MB | onedir 产物目录 |
+| `dist/nijitama-toolbox-v1.13.0-full.zip` | 87.85 MB | 整包，第一次用下这个 |
+| `dist/nijitama-toolbox-v1.13.0-update.zip` | 5.50 MB | exe + docs 两份说明，老用户覆盖即更新 |
 
-桌面 `D:\Deskstop\nijitama-toolbox-v1.12.0-full.zip` 也放了一份（给朋友用）。
+桌面 `D:\Deskstop\nijitama-toolbox-v1.13.0-full.zip` 也放了一份（给朋友用）。
 
-exe 单独 6.03 MB。两个 zip 由 `make_release_zip.py` 生成，别再手搓。
+exe 单独 5.77 MB。两个 zip 由 `make_release_zip.py` 生成，别再手搓。
 
 **发版网络（2026-12-12 实测）**：`git push` 直连 `github.com:443` 还是会被 reset
 （重试三次全挂），但 `api.github.com` / `uploads.github.com` 直连正常。
@@ -623,18 +644,9 @@ tag 和 Release 也在 API 里建，两个 zip 用 curl 传（update 5 秒、ful
 
 **下一轮接着做**
 
-1. **1.12.0 要真机验一遍**（这次改的全是「判断」，只能跑起来看日志）：
-   - 点【开始刷本】，日志先出一行「当前界面：…」，接着「已到选关：选关/战场列表」
-   - 故意停在编队 / 入浴 / 报告书界面再点开始，应该自己退出来，不再白等一分钟
-   - 每轮开头也会打一行当前界面；翻日志能看出每轮停在哪一层
-   - 报错日志已经全换成中文界面描述，一眼能看出卡在哪
-2. **浏览器切换要验**：
-   - 本机配置已经改成 Edge，`profile-edge/` 是空目录 → 第一次要重新登录游戏，
-     再装篡改猴和汉化脚本
-   - 登录后切到别的窗口放 5 分钟，看日志里「战斗中 +N 秒」还在不在涨；
-     不涨就是被 Edge 的睡眠标签页 / 效率模式冻住，去 Edge 设置里关掉
-3. **发版**（用户要才做）：重打包 → `make_release_zip.py` → tag `v1.12.0` 传两个 zip
-4. 待办见第十节，用户没提就别开工
+1. 界面已经换成 Fluent 风格，左侧导航 + 主题切换（`ui_theme`）；后续小改按实际使用再调
+2. 待办见第十节，用户没提就别开工
+3. 发版走 GitHub API（`git push` 连不上）；tag 用 `v1.13.x`
 
 **验证手段提醒**：`gamebot` 的 `tap_button()` 是唯一能把弹窗按钮按下去的方式（触摸回调），
 坐标点击在入浴/确认框界面不生效；确认框在 `Canvas/Confirm`，不在 `Canvas/UI`。

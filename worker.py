@@ -531,7 +531,9 @@ class BotWorker(QThread):
                             order=cfg.get("tamamori_order", "count"),
                             kind_order=cfg.get("tamamori_kind_order") or ("small", "mid")):
                         self.sig_done.emit(
-                            "魂守数量不足，自动换魂守没成功（小/中魂守都没货？）", done)
+                            "魂守数量不足，自动换魂守没成功。\n"
+                            "可能是真没货，也可能没点中——往日志里找「挑了」和「逐个装了」"
+                            "那几行看它停在哪一步。", done)
                         return
                     log("  ✓ 魂守装好了，重试出阵")
                     continue
@@ -547,15 +549,48 @@ class BotWorker(QThread):
                         accel_after_min=int(cfg.get("bath_accel_after", 5) or 0),
                         accel_max=int(cfg.get("bath_accel_max", 3) or 3),
                         stop_check=self._stopped)
-                    if put < 0:
+                    if put == -1:
                         self.sig_done.emit(
                             "负伤，但没能走到入浴界面（多半卡在编队这类界面退不出来）。\n"
                             "日志里搜「退不出来」看卡在哪一步，处理完再点「开始刷本」。", done)
                         return
-                    if put == 0:
+                    if put == -2:
                         self.sig_done.emit(
-                            "负伤，但四个浴槽都占着（或还没解锁），等空出来再刷。", done)
+                            "负伤，浴槽有空位，但没能把人放进去（选人那一步没成功）。\n"
+                            "日志里搜「列表里没有」看详情，处理完再点「开始刷本」。", done)
                         return
+                    if put == 0:
+                        # 四个槽全占着。以前直接停手，人得自己回来点一次；
+                        # 现在在这儿等，哪个槽先空出来就放哪个，然后照常等恢复。
+                        log("  ⚠ 四个浴槽都占着（或还没解锁），等空出来…")
+                        status("等浴槽空出来…")
+                        _acc = int(cfg.get("bath_accel_after", 5) or 0)
+                        _amax = int(cfg.get("bath_accel_max", 3) or 3)
+                        for _round in range(3):
+                            if not g.bath_wait_free_slot(
+                                    stop_check=self._stopped, timeout=6 * 3600,
+                                    accel_after_min=_acc):
+                                if self._stopped():
+                                    self.sig_done.emit("已停止", done)
+                                else:
+                                    self.sig_done.emit(
+                                        "等了 6 小时还是没空浴槽，先停手。"
+                                        "去游戏里看看是不是都在泡、或者槽还没解锁。", done)
+                                return
+                            put = g.bath_heal(accel_after_min=_acc,
+                                              accel_max=_amax,
+                                              stop_check=self._stopped)
+                            if put != 0:
+                                break
+                            log("  ⚠ 刚空出来又没放进去，再等一轮")
+                        if put == 0:
+                            self.sig_done.emit("等到了空槽还是没放进人，先停手", done)
+                            return
+                        if put < 0:
+                            self.sig_done.emit(
+                                "浴槽有空位，但没能把人放进去（选人那一步没成功）。\n"
+                                "日志里搜「列表里没有」看详情。", done)
+                            return
                     log(f"  放进浴槽 {put} 个，等恢复…")
                     status("等浴槽恢复…")
                     if not g.bath_wait_done(

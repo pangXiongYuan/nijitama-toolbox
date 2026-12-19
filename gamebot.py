@@ -973,7 +973,10 @@ class Game:
             return True
         if not self.to_home(stop_check=stop_check):
             return False
-        # 入浴按钮在侧边菜单里，有时要先展开菜单；两种按法都试一遍
+        # 入浴按钮在侧边菜单里：菜单没展开时它不在，直接按会白等两次 3 秒
+        if not self.is_active(self.P_BATH_BTN):
+            self.tap_button("scene/Canvas/UI/mainMenu/menuBtn")
+            self.page.wait_for_timeout(600)
         for act in (lambda: self.tap_button(self.P_BATH_BTN),
                     lambda: self.press(self.P_BATH_BTN),
                     lambda: (self.tap_button("scene/Canvas/UI/mainMenu/menuBtn"),
@@ -1265,17 +1268,21 @@ class Game:
         返回 True 表示至少动手装过（调用方可以再试一次出阵）。
         """
         kinds = [k for k in (kind_order or ("small", "mid")) if k in ("small", "mid")]
+        # 换装不扣所持（打过一场才消耗），列表里的 count 装上后不会变少。
+        # 所以这次自己记一份剩余额度，不然按种类会六只全挑小魂守。
+        left = {}
 
         def _choose(cand):
-            """从候选里按当前策略挑一款"""
+            """从候选里按当前策略挑一款；额度用完的视为没货"""
+            cand = [x for x in cand if left.get(x["i"], 0) > 0]
             if not cand:
                 return None
             if order == "kind":
                 for k in kinds:
                     same = [x for x in cand if x["kind"] == k]
                     if same:
-                        return max(same, key=lambda x: x["count"])
-            return max(cand, key=lambda x: x["count"])
+                        return max(same, key=lambda x: left.get(x["i"], 0))
+            return max(cand, key=lambda x: left.get(x["i"], 0))
         if not self._wait_ui("Team", 3):
             self.log("      不在编队界面，没法换魂守")
             return False
@@ -1288,6 +1295,8 @@ class Game:
             self.log("      小/中魂守都没货，换不了")
             self.tap_button("scene/Canvas/UI/Select/ReturnBtn copy")
             return False
+        for x in cand:
+            left[x["i"]] = int(x["count"])
         best = _choose(cand)
         kind_name = {"small": "小魂守", "mid": "中魂守"}[best["kind"]]
         self.log(f"      挑了{kind_name}（耐久 {best['dura']}，所持 {best['count']}）")
@@ -1302,24 +1311,35 @@ class Game:
             self._wait_ui("Team", 3)
             return True
 
-        # 逐个装：每个妖怪各开一次列表，挑当前最多的那个
+        # 逐个装：第 1 个妖怪的列表已经开着、也选好了，直接用这个列表装。
+        # 以前这里没关列表就去循环，一开头发现「不在编队界面」（还在选人列表上）
+        # 直接退出 → 逐个装了 0 个 → 明明有中魂守也没轮到它（真机撞到）。
         done = 0
         for plate in range(6):
-            if not self.ui_active("Team"):
+            if plate == 0:
+                choice = best
+            else:
+                if not self._wait_ui("Team", 3):
+                    break
+                if not self.tamamori_open(plate):
+                    break
+                items = self.tamamori_items()
+                cand = [x for x in items if x["kind"] in ("small", "mid") and x["count"] > 0]
+                choice = _choose(cand)
+                if choice is None:
+                    self.tap_button("scene/Canvas/UI/Select/ReturnBtn copy")
+                    break
+            _kn = {"small": "小魂守", "mid": "中魂守"}.get(choice["kind"], choice["kind"])
+            self.log(f"      第 {plate + 1} 个 · {_kn}（这次还剩 {left.get(choice['i'], 0)} 个可用）")
+            if not self.tamamori_tap_item(choice["i"]):
+                self.log("      ⚠ 点魂守没反应")
                 break
-            if not self.tamamori_open(plate):
-                break
-            items = self.tamamori_items()
-            cand = [x for x in items if x["kind"] in ("small", "mid") and x["count"] > 0]
-            if not cand:
-                self.tap_button("scene/Canvas/UI/Select/ReturnBtn copy")
-                break
-            choice = _choose(cand)
-            self.tamamori_tap_item(choice["i"])
             self.page.wait_for_timeout(1200)
-            if self.confirm_open():
-                self._confirm_click("ok")
+            if self.confirm_open() and not self._confirm_click("ok"):
+                self.log("      ⚠ 魂守确认框没点掉")
+                break
             done += 1
+            left[choice["i"]] = max(0, left.get(choice["i"], 0) - 1)
         self.log(f"      逐个装了 {done} 个妖怪")
         self._wait_ui("Team", 3)
         return done > 0
@@ -1439,12 +1459,58 @@ class Game:
 
         return used
 
+    def bath_wait_free_slot(self, stop_check=None, timeout=6 * 3600,
+                            accel_after_min=0, poll_s=0):
+        """
+        等一个空浴槽出来。返回 True = 现在能放人进去。
+
+        为什么要这一步：四个槽全占着的时候，负伤角色连放都放不进去。
+        以前直接停手记进度，得人自己回来看一眼再点开始；现在在这儿等着，
+        哪个槽先空出来就返回，上层接着放人、加速、等恢复。
+
+        等待期间只读节点、**不点任何按钮**。节奏跟 bath_wait_done 一致：
+        入浴加速阈值 > 10 分钟就 10 分钟看一次，否则 1 分钟看一次
+        （这个阈值管的是「按不按加速」，不是角色什么时候出来）。
+        """
+        step = float(poll_s) if poll_s else (600.0 if (accel_after_min or 0) > 10 else 60.0)
+        t0 = time.time()
+        last_log = 0.0
+        while time.time() - t0 < timeout:
+            if stop_check is not None and stop_check():
+                return False
+            if not self.ui_active("Bath"):
+                # 等的时间里游戏自己退了浴界面：重新进，别在别的界面上空读
+                self.log("      等空槽时不在浴界面，重新进…")
+                if not self.open_bath(stop_check=stop_check):
+                    return False
+                continue
+            if self.bath_slots():
+                return True
+            if time.time() - last_log > 600:
+                last_log = time.time()
+                soaking = [s for s in (self.bath_state() or []) if s.get("soaking")]
+                best = min([s.get("left") or 0 for s in soaking] or [0])
+                self.log("      还在等空槽：%d 个在泡，最快还剩 %dh%dm"
+                         % (len(soaking), best // 3600, best % 3600 // 60))
+            try:
+                self.page.wait_for_timeout(int(step * 1000))
+            except Exception:
+                # 页面被关掉/连接断了：别在这空转，交回上层
+                return False
+        return False
+
     def bath_heal(self, accel_after_min=0, accel_max=1, stop_check=None):
         """
         把负伤角色放进浴槽。
         accel_after_min > 0 时，剩余时间超过这么多分钟才用加速（每次消耗 1 个道具）。
-        返回：>0 = 放进去几个；0 = 进了浴界面但没有空槽；
-        -1 = 连浴界面都没进去（上层要分开报，别一句话糊过去）。
+        返回：
+          >0 = 放进去几个
+          -1 = 连浴界面都没进去（多半卡在编队这类界面退不出来）
+          -2 = 进了浴界面、有空槽，但人没放进去（选人那步失败）
+           0 = 进了浴界面，但没有空槽（要么都在泡，要么没解锁）
+
+        以前 -2 和 0 都返回 0，上层一律当成「四个槽都占着」去等空槽，
+        可是槽明明是空的，等了个寂寞还反复重试（2026-12-14 真机撞到）。
         """
         if not self.open_bath(stop_check=stop_check):
             return -1
@@ -1453,10 +1519,10 @@ class Game:
             free = self.bath_slots()
             if not free:
                 self.log("      没有空槽了（要么都在泡，要么没解锁）")
-                break
+                return put if put else 0
             slot = free[0]["path"]
             if not self.bath_put_one(slot, stop_check=stop_check):
-                break
+                return put if put else -2
             put += 1
             # 刚放进去的这个槽，看剩余时间决定要不要加速
             left = self._slot_left(slot) or 0
@@ -2731,7 +2797,7 @@ class Game:
             self.log(f"      ⚠ 出阵被拦下：{block}")
             self.find_by_handler("ConfirmOK")
             self._dismiss_hint()
-            return self.blocked_reason() or "wounded"
+            return self.blocked_reason(block) or "wounded"
 
         short = self.shortage_text()
         if short:
@@ -2837,9 +2903,15 @@ class Game:
         """有没有「出阵条件不满足」类提示（负伤 / 魂守不足），返回命中的那句"""
         return (self.scene_probe() or {}).get("blocked", "")
 
-    def blocked_reason(self):
-        """把命中语翻译成原因：'tamamori'（魂守不足）/ 'wounded'（负伤）/ ''（没有）"""
-        t = self.blocked_text()
+    def blocked_reason(self, text=None):
+        """
+        把命中语翻译成原因：'tamamori'（魂守不足）/ 'wounded'（负伤）/ ''（没有）。
+
+        要把拦截时抓到的那句原文传进来。以前这里自己再读一次界面，
+        可调用方已经先把提示框关了，读到的永远是空，最后全按「负伤」兜底——
+        魂守不足被当成负伤，跑去入浴界面找伤员（2026-12-14 真机撞到）。
+        """
+        t = self.blocked_text() if text is None else text
         if not t:
             return ""
         if "魂守" in t or "祭壇で" in t:
@@ -2909,7 +2981,7 @@ class Game:
             if block:
                 self.log(f"      ⚠ 出阵被拦下：{block}")
                 self._dismiss_hint()
-                return self.blocked_reason() or "wounded"
+                return self.blocked_reason(block) or "wounded"
 
             if self.ui_active("ConfirmGamen") or self.find_by_handler("ConfirmOK"):
                 self.log("      确认弹窗 -> OK")
@@ -2926,7 +2998,7 @@ class Game:
             if block:
                 self.log(f"      ⚠ 出阵被拦下：{block}")
                 self._dismiss_hint()
-                return self.blocked_reason() or "wounded"
+                return self.blocked_reason(block) or "wounded"
 
             short = self.shortage_text()
             if short:

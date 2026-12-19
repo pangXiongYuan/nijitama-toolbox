@@ -89,178 +89,320 @@ def cdp_alive(port=CDP_PORT) -> bool:
         return False
 
 
-QSS = """
-QWidget { color: #d7dae0; font-size: 15px; }
-QMainWindow, QWidget#Root { background: #1b1c1f; }
-QWidget#Sidebar { background: #16171a; border-right: 1px solid #23252a; }
-QLabel#AppTitle { color: #f0f2f5; font-size: 17px; font-weight: 600; padding: 4px 6px; }
-QLabel#AppVer {
-  color: #cfd6e2; font-size: 13px; background: #262a31;
-  border: 1px solid #343a45; border-radius: 7px; padding: 2px 9px;
+UI_THEME = "dark"
+THEME_NAMES = [("dark", "深色"), ("glass", "半透明"), ("light", "亮色")]
+
+_dark = {
+    "surface": "qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #242933, stop:0.5 #1a1e26, stop:1 #151920)",
+    "win_border": "#303746",
+    "text": "#eef2f7", "title": "#ffffff", "muted": "#9aa5b5", "subtle": "#7f8998",
+    "side_bg": "#12151c", "side_border": "#232a35",
+    "nav_hover": "rgba(255,255,255,13)", "nav_check": "rgba(255,255,255,19)",
+    "win_hover": "rgba(255,255,255,18)",
+    "card_bg": "rgba(255,255,255,10)", "card_border": "rgba(255,255,255,18)",
+    "card_hover": "rgba(255,255,255,18)", "card_title": "#f3f6fb",
+    "badge_bg": "rgba(62,160,112,46)", "badge_border": "rgba(90,200,145,55)",
+    "badge_text": "#9be7c4",
+    "btn_bg": "rgba(255,255,255,12)", "btn_border": "rgba(255,255,255,22)",
+    "btn_hover": "rgba(255,255,255,20)", "btn_text": "#e9eef5",
+    "accent": "#60cdff", "primary_bg": "#4cc2ff",
+    "primary_hover": "#6bcfff", "primary_text": "#06121b",
+    "primary_disabled_bg": "#2c323c", "primary_disabled_text": "#687384",
+    "danger_bg": "rgba(220,80,80,35)", "danger_border": "rgba(255,120,120,60)",
+    "danger_text": "#ffb3b3",
+    "input_bg": "#10141c", "input_border": "rgba(255,255,255,26)",
+    "input_hover": "rgba(255,255,255,48)", "input_text": "#edf1f7",
+    "list_bg": "#12161e", "list_border": "rgba(255,255,255,18)",
+    "list_hover": "rgba(255,255,255,12)", "list_sel": "rgba(96,205,255,30)",
+    "list_sel_text": "#ffffff",
+    "chip_bg": "rgba(255,255,255,12)", "chip_border": "rgba(255,255,255,20)",
+    "chip_text": "#e7ecf4", "chip_hover_border": "rgba(255,255,255,42)",
+    "chip_drop_bg": "rgba(96,205,255,22)", "chip_drop_border": "#60cdff",
+    "chip_spin_bg": "#0e1219", "chip_spin_border": "rgba(255,255,255,28)",
+    "chip_no": "#7fd0ff", "chip_name": "#e7ecf4", "chip_x": "#8a94a4",
+    "progress_bg": "#10141c", "progress_chunk": "#60cdff",
+    "scroll_handle": "rgba(255,255,255,40)", "scroll_handle_hover": "rgba(255,255,255,70)",
+    "popup_bg": "#1b2029", "dialog_bg": "#1b2029",
+    "menu_bg": "#1b2029", "menu_border": "#343c48",
+    "menu_selected_bg": "#2a3f5e", "menu_text": "#e9eef5",
+    "tab_bg": "#1e252f", "tab_selected_bg": "#2a3240",
+    "suppress_bg": "rgba(255,255,255,12)", "suppress_border": "rgba(255,255,255,22)",
+    "loop_bg": "rgba(96,205,255,20)", "loop_border": "rgba(96,205,255,55)",
+    "loop_text": "#9fe1ff", "loop_hover_border": "#60cdff",
+    "indicator_bg": "#0f131a", "indicator_border": "#6b7688",
+    "indicator_hover": "#60cdff", "indicator_checked": "#0067c0",
 }
 
-QPushButton#Nav {
-  text-align: left; padding: 9px 12px; border: none; border-radius: 8px;
-  color: #9aa1ad; font-size: 15.5px;
+_glass = dict(_dark)
+_glass.update({
+    "surface": "qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 rgba(38,43,54,238), stop:0.5 rgba(28,32,41,234), stop:1 rgba(22,26,34,238))",
+    "win_border": "rgba(255,255,255,26)",
+    "side_bg": "rgba(12,15,21,110)", "side_border": "rgba(255,255,255,14)",
+    "input_bg": "rgba(10,13,18,150)", "input_border": "rgba(255,255,255,24)",
+    "list_bg": "rgba(9,12,17,120)", "chip_spin_bg": "rgba(8,11,16,170)",
+    "progress_bg": "rgba(10,13,18,150)",
+    "popup_bg": "#1b2029", "dialog_bg": "#1b2029", "menu_bg": "#1b2029",
+})
+
+_light = {
+    "surface": "qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 rgba(250,252,255,252), stop:0.5 rgba(241,245,250,250), stop:1 rgba(232,238,246,250))",
+    "win_border": "#c6cfdb",
+    "text": "#1f2937", "title": "#111827", "muted": "#5b6675", "subtle": "#6b7280",
+    "side_bg": "rgba(232,237,244,235)", "side_border": "#cfd8e4",
+    "nav_hover": "rgba(0,0,0,10)", "nav_check": "rgba(0,0,0,16)",
+    "win_hover": "rgba(0,0,0,14)",
+    "card_bg": "rgba(255,255,255,200)", "card_border": "#d5dde8",
+    "card_hover": "rgba(255,255,255,240)", "card_title": "#18202c",
+    "badge_bg": "#e3f3e9", "badge_border": "#b9dfc7", "badge_text": "#1c7c4a",
+    "btn_bg": "#ffffff", "btn_border": "#cfd7e3",
+    "btn_hover": "#f2f5fa", "btn_text": "#1f2937",
+    "accent": "#0067c0", "primary_bg": "#0067c0",
+    "primary_hover": "#005aa8", "primary_text": "#ffffff",
+    "primary_disabled_bg": "#c8d1dd", "primary_disabled_text": "#7b8798",
+    "danger_bg": "#fde7e9", "danger_border": "#f3b4b7", "danger_text": "#b42318",
+    "input_bg": "#ffffff", "input_border": "#cbd4e1",
+    "input_hover": "#9fb3cc", "input_text": "#1f2937",
+    "list_bg": "#ffffff", "list_border": "#cbd4e1",
+    "list_hover": "#eef4fb", "list_sel": "#d7e9fb", "list_sel_text": "#10233a",
+    "chip_bg": "#ffffff", "chip_border": "#cfd8e5",
+    "chip_text": "#334155", "chip_hover_border": "#9fb3cc",
+    "chip_drop_bg": "#e3f1ff", "chip_drop_border": "#0067c0",
+    "chip_spin_bg": "#ffffff", "chip_spin_border": "#cbd4e1",
+    "chip_no": "#0067c0", "chip_name": "#1f2937", "chip_x": "#7b8798",
+    "progress_bg": "#dbe3ee", "progress_chunk": "#0067c0",
+    "scroll_handle": "#9aa8bb", "scroll_handle_hover": "#7d8ea6",
+    "popup_bg": "#ffffff", "dialog_bg": "#f5f7fb",
+    "menu_bg": "#ffffff", "menu_border": "#cfd8e4",
+    "menu_selected_bg": "#d7e9fb", "menu_text": "#1f2937",
+    "tab_bg": "#eef2f8", "tab_selected_bg": "#ffffff",
+    "suppress_bg": "#ffffff", "suppress_border": "#cfd8e4",
+    "loop_bg": "#e3f1ff", "loop_border": "#9fc2e6",
+    "loop_text": "#005a9e", "loop_hover_border": "#0067c0",
+    "indicator_bg": "#ffffff", "indicator_border": "#8a99ad",
+    "indicator_hover": "#0067c0", "indicator_checked": "#0067c0",
 }
-QPushButton#Nav:hover { background: #202226; color: #e8eaee; }
-QPushButton#Nav:checked { background: #262a31; color: #ffffff; font-weight: 600; }
+THEMES = {"dark": _dark, "glass": _glass, "light": _light}
 
-QFrame#Card { background: #24262b; border: 1px solid #2c2f35; border-radius: 10px; }
-QLabel#CardTitle { color: #eceef2; font-size: 15.5px; }
-QLabel#CardSub { color: #858c99; font-size: 13.5px; }
+QSS_TEMPLATE = """
+* { font-family: "Microsoft YaHei UI", "Segoe UI"; }
+QWidget { color: $text; font-size: 14px; }
+QWidget#TabPage { background: transparent; }
+QMainWindow, QWidget#Root { background: transparent; }
+QFrame#WindowSurface {
+  background: $surface;
+  border: 1px solid $win_border;
+  border-radius: 14px;
+}
+QFrame#TitleBar { background: transparent; }
+QLabel#TitleText { color: $title; font-size: 13px; font-weight: 600; }
+QLabel#VersionText { color: $muted; font-size: 11px; }
+QPushButton#WinBtn {
+  background: transparent; border: none; border-radius: 6px; color: $text;
+  font-size: 14px; padding: 0px; min-width: 34px; max-width: 34px;
+  min-height: 28px; max-height: 28px;
+}
+QPushButton#WinBtn:hover { background: $win_hover; }
+QPushButton#WinClose {
+  background: transparent; border: none; border-radius: 6px; color: $text;
+  font-size: 14px; padding: 0px; min-width: 34px; max-width: 34px;
+  min-height: 28px; max-height: 28px;
+}
+QPushButton#WinClose:hover { background: #c42b1c; color: #ffffff; }
 
+QLabel#AppTitle { color: $title; font-size: 17px; font-weight: 600; padding: 4px 6px; }
+QLabel#AppVer { color: $muted; font-size: 13px; padding: 0px; }
+
+QFrame#SidePane {
+  background: $side_bg;
+  border-right: 1px solid $side_border;
+  border-bottom-left-radius: 13px;
+}
+QPushButton#NavItem {
+  text-align: left; border: none; border-radius: 7px; background: transparent;
+  color: $muted; padding: 9px 10px; font-size: 14px;
+}
+QPushButton#NavItem:hover { background: $nav_hover; color: $title; }
+QPushButton#NavItem:checked {
+  background: $nav_check; color: $title; font-weight: 600;
+  border-left: 3px solid $accent;
+}
+QLabel#SideFoot { color: $subtle; font-size: 11px; padding: 0px 4px; }
+QPushButton#SubTab {
+  text-align: center; border: none; border-radius: 7px; background: transparent;
+  color: $muted; padding: 6px 14px; font-size: 13.5px;
+}
+QPushButton#SubTab:hover { background: $nav_hover; color: $title; }
+QPushButton#SubTab:checked {
+  background: $nav_check; color: $title; font-weight: 600;
+  border-bottom: 2px solid $accent;
+}
+
+QFrame#Card {
+  background: $card_bg; border: 1px solid $card_border; border-radius: 10px;
+}
+QFrame#Card[clickable="true"]:hover { background: $card_hover; }
+QLabel#CardTitle { color: $card_title; font-size: 14px; font-weight: 600; }
+QLabel#CardSub { color: $muted; font-size: 12.5px; }
 QFrame#Banner { border-radius: 12px; }
 
 QPushButton#Primary {
-  background: #3d6ff2; color: #ffffff; border: none; border-radius: 8px;
-  padding: 10px 18px; font-size: 15px;
+  background: $primary_bg; color: $primary_text; border: none; border-radius: 8px;
+  padding: 10px 18px; font-size: 15px; font-weight: 600;
 }
-QPushButton#Primary:hover { background: #4d7cff; }
-QPushButton#Primary:disabled { background: #32353b; color: #6b7280; }
-
+QPushButton#Primary:hover { background: $primary_hover; }
+QPushButton#Primary:disabled { background: $primary_disabled_bg; color: $primary_disabled_text; }
 QPushButton#Ghost {
-  background: #2b2e34; color: #d7dae0; border: 1px solid #34383f; border-radius: 8px;
-  padding: 9px 18px;
+  background: $btn_bg; color: $btn_text; border: 1px solid $btn_border;
+  border-radius: 8px; padding: 9px 18px;
 }
-QPushButton#Ghost:hover { background: #33373e; }
-QPushButton#Ghost:disabled { color: #6b7280; }
+QPushButton#Ghost:hover { background: $btn_hover; }
+QPushButton#Ghost:disabled { color: $primary_disabled_text; }
+QPushButton#RunPrimary {
+  background: $primary_bg; color: $primary_text; border: none; border-radius: 7px;
+  padding: 4px 12px; font-size: 13px; font-weight: 600;
+}
+QPushButton#RunPrimary:hover { background: $primary_hover; }
+QPushButton#RunPrimary:disabled { background: $primary_disabled_bg; color: $primary_disabled_text; }
+QPushButton#RunGhost {
+  background: $btn_bg; color: $btn_text; border: 1px solid $btn_border;
+  border-radius: 7px; padding: 4px 12px; font-size: 13px;
+}
+QPushButton#RunGhost:hover { background: $btn_hover; }
+QPushButton#RunGhost:disabled { color: $primary_disabled_text; }
 
 QComboBox, QSpinBox, QDoubleSpinBox, QLineEdit {
-  background: #1e2024; border: 1px solid #32353c; border-radius: 7px;
-  padding: 7px 10px; min-height: 22px; color: #e3e6ea;
+  background: $input_bg; border: 1px solid $input_border; border-radius: 7px;
+  padding: 7px 10px; min-height: 22px; color: $input_text;
 }
-QComboBox:hover, QSpinBox:hover, QDoubleSpinBox:hover, QLineEdit:hover { border-color: #454a53; }
-QLineEdit:focus { border-color: #4d7cff; }
-QLineEdit:disabled { color: #6b7280; }
+QComboBox:hover, QSpinBox:hover, QDoubleSpinBox:hover, QLineEdit:hover { border-color: $input_hover; }
+QLineEdit:focus { border-color: $accent; }
+QLineEdit:disabled { color: $primary_disabled_text; }
 QComboBox::drop-down { border: none; width: 22px; }
 QSpinBox::up-button, QSpinBox::down-button,
 QDoubleSpinBox::up-button, QDoubleSpinBox::down-button { width: 0px; border: none; }
 QComboBox QAbstractItemView {
-  background: #23252a; border: 1px solid #34383f; selection-background-color: #3d6ff2;
-  color: #e3e6ea; outline: none;
+  background: $popup_bg; border: 1px solid $input_border;
+  selection-background-color: $accent; selection-color: $primary_text;
+  color: $input_text; outline: none;
 }
 
-/* 右键菜单：日志框、输入框的「复制/全选」都用 QMenu，不给样式就是系统白底 */
-QMenu {
-  background: #23252a; border: 1px solid #34383f; border-radius: 8px;
-  padding: 4px; color: #e3e6ea;
-}
-QMenu::item {
-  padding: 5px 24px 5px 18px; border-radius: 5px; background: transparent;
-}
-QMenu::item:selected { background: #2b3f6e; color: #ffffff; }
-QMenu::item:disabled { color: #6d727b; }
-QMenu::separator { height: 1px; background: #34383f; margin: 4px 10px; }
+QMenu { background: $menu_bg; border: 1px solid $menu_border; border-radius: 8px; padding: 4px; color: $menu_text; }
+QMenu::item { padding: 5px 24px 5px 18px; border-radius: 5px; background: transparent; }
+QMenu::item:selected { background: $menu_selected_bg; color: $menu_text; }
+QMenu::item:disabled { color: $subtle; }
+QMenu::separator { height: 1px; background: $menu_border; margin: 4px 10px; }
 
 QListWidget {
-  background: #1e2024; border: 1px solid #32353c; border-radius: 7px;
-  color: #e3e6ea; padding: 4px; outline: none;
+  background: $list_bg; border: 1px solid $list_border; border-radius: 7px;
+  color: $text; padding: 4px; outline: none;
 }
 QListWidget::item { padding: 4px 6px; border-radius: 5px; }
-QListWidget::item:hover { background: #262a31; }
-QListWidget::item:selected { background: #2b3f6e; color: #ffffff; }
+QListWidget::item:hover { background: $list_hover; }
+QListWidget::item:selected { background: $list_sel; color: $list_sel_text; }
 QListWidget::indicator {
-  width: 15px; height: 15px; border: 1px solid #5b6270;
-  border-radius: 3px; background: #1b1c1f;
+  width: 15px; height: 15px; border: 1px solid $indicator_border;
+  border-radius: 3px; background: $indicator_bg;
 }
-QListWidget::indicator:hover { border-color: #5b8bff; }
+QListWidget::indicator:hover { border-color: $indicator_hover; }
 QListWidget::indicator:checked {
-  background: #2f6bd6; border-color: #5b8bff;
+  background: $indicator_checked; border-color: $indicator_checked;
   image: url("@ASSETS@/icons/check-on.svg");
 }
 
 QScrollArea { background: transparent; border: none; }
+QScrollArea > QWidget { background: transparent; }
 QScrollArea > QWidget > QWidget { background: transparent; }
 
-QFrame#Chip {
-  background: #23262c; border: 1px solid #34383f; border-radius: 8px;
-}
-QFrame#Chip:hover { border-color: #4a505a; }
-QFrame#ChipDrop {
-  background: #26324a; border: 1px dashed #5b8bff; border-radius: 8px;
-}
+QFrame#Chip { background: $chip_bg; border: 1px solid $chip_border; border-radius: 8px; }
+QFrame#Chip:hover { border-color: $chip_hover_border; }
+QFrame#ChipDrop { background: $chip_drop_bg; border: 1px dashed $chip_drop_border; border-radius: 8px; }
 QSpinBox#ChipSpin {
-  background: #17181b; border: 1px solid #3a3f47; border-radius: 5px;
-  color: #e3e6ea; padding: 0px 2px; min-height: 16px;
+  background: $chip_spin_bg; border: 1px solid $chip_spin_border; border-radius: 5px;
+  color: $chip_text; padding: 0px 2px; min-height: 16px;
 }
 QSpinBox#ChipSpin::up-button, QSpinBox#ChipSpin::down-button {
   width: 13px; border: none; background: transparent;
 }
-QLabel#ChipNo { color: #8fb4ff; font-weight: 600; }
-QLabel#ChipName { color: #e3e6ea; }
-QPushButton#ChipX {
-  background: transparent; border: none; color: #7c828d; font-size: 14px;
-  padding: 0px;
-}
+QLabel#ChipNo { color: $chip_no; font-weight: 600; }
+QLabel#ChipName { color: $chip_name; }
+QPushButton#ChipX { background: transparent; border: none; color: $chip_x; font-size: 14px; padding: 0px; }
 QPushButton#ChipX:hover { color: #ff8a8a; }
 
 QProgressBar {
-  background: #33363c; border: none; border-radius: 6px; height: 12px; text-align: center;
-  color: transparent;
+  background: $progress_bg; border: none; border-radius: 6px; height: 12px;
+  text-align: center; color: transparent;
 }
-QProgressBar::chunk { background: #3d6ff2; border-radius: 6px; }
+QProgressBar::chunk { background: $progress_chunk; border-radius: 6px; }
 
 QPlainTextEdit {
-  background: #16171a; border: 1px solid #2c2f35; border-radius: 8px;
-  color: #b9bec7; padding: 8px;
+  background: $list_bg; border: 1px solid $list_border; border-radius: 8px;
+  color: $text; padding: 8px;
 }
+QLabel#State { color: $muted; font-size: 13px; padding: 2px; }
+QLabel#Hint { color: $muted; font-size: 12.5px; }
+QLabel#PageTitle { color: $title; font-size: 20px; font-weight: 600; }
+QLabel#PageSub { color: $muted; font-size: 12.5px; }
+QLabel#DialogTitle { color: $title; font-size: 17px; font-weight: 600; }
+QLabel#DialogBody { color: $text; font-size: 14.5px; }
 
-QLabel#State { color: #9aa1ad; font-size: 14.5px; padding: 2px; }
-QLabel#Hint { font-size: 13.5px; }
-
-QDialog { background: #1b1c1f; }
-QDialog QLabel { color: #d7dae0; }
-
-QFrame#SuppressBox {
-  background: #262a31; border: 1px solid #3a414d; border-radius: 8px;
-}
+QDialog { background: $dialog_bg; }
+QFrame#SuppressBox { background: $suppress_bg; border: 1px solid $suppress_border; border-radius: 8px; }
 QCheckBox#LoopCk {
-  color: #9fc0ff; font-size: 15px; font-weight: 600; spacing: 10px; padding: 4px 10px;
-  border: 1px solid #3a4a6b; border-radius: 8px; background: #202634;
+  color: $loop_text; font-size: 12px; font-weight: 600; spacing: 6px; padding: 1px 6px;
+  border: 1px solid $loop_border; border-radius: 6px; background: $loop_bg;
 }
-QCheckBox#LoopCk:hover { border-color: #5b8bff; color: #cfe0ff; }
+QCheckBox#LoopCk:hover { border-color: $loop_hover_border; color: $loop_text; }
 QCheckBox#LoopCk::indicator {
-  width: 20px; height: 20px; border: 2px solid #6b7688;
-  border-radius: 5px; background: #1b1c1f;
+  width: 16px; height: 16px; border: 1px solid $indicator_border;
+  border-radius: 4px; background: $indicator_bg;
 }
 QCheckBox#LoopCk::indicator:checked {
-  background: #4d7cff; border-color: #4d7cff; image: none;
+  background: $indicator_checked; border-color: $indicator_checked;
+  image: url("@ASSETS@/icons/check-on.svg");
 }
-QCheckBox#SuppressCk { color: #eef1f5; font-size: 15px; spacing: 10px; padding: 2px; }
+QCheckBox#SuppressCk { color: $text; font-size: 15px; spacing: 10px; padding: 2px; }
 QCheckBox#SuppressCk::indicator {
-  width: 20px; height: 20px; border: 2px solid #6b7688;
-  border-radius: 5px; background: #1b1c1f;
+  width: 20px; height: 20px; border: 2px solid $indicator_border;
+  border-radius: 5px; background: $indicator_bg;
 }
-QCheckBox#SuppressCk::indicator:hover { border-color: #5b8bff; }
+QCheckBox#SuppressCk::indicator:hover { border-color: $accent; }
 QCheckBox#SuppressCk::indicator:checked {
-  background: #4d7cff; border-color: #4d7cff;
-  image: none;
+  background: $indicator_checked; border-color: $indicator_checked;
+  image: url("@ASSETS@/icons/check-on.svg");
 }
+
 QTextBrowser {
-  background: #16171a; border: 1px solid #2c2f35; border-radius: 8px;
-  color: #d7dae0; padding: 14px; font-size: 17px;
+  background: $list_bg; border: 1px solid $list_border; border-radius: 8px;
+  color: $text; padding: 14px; font-size: 17px;
 }
-QTabWidget::pane { border: 1px solid #2c2f35; border-radius: 8px; top: -1px; }
+QTabWidget::pane { border: 1px solid $list_border; border-radius: 8px; top: -1px; }
 QTabBar::tab {
-  background: #202226; color: #9aa1ad; padding: 7px 16px; margin-right: 4px;
+  background: $tab_bg; color: $muted; padding: 7px 16px; margin-right: 4px;
   border-top-left-radius: 8px; border-top-right-radius: 8px;
 }
-QTabBar::tab:selected { background: #2b2f36; color: #ffffff; }
-QTabBar::tab:hover { color: #e8eaee; }
-QScrollBar:vertical { background: #14161a; width: 8px; margin: 12px 2px; border-radius: 4px; }
-QScrollBar::handle:vertical { background: #e8eaee; border-radius: 4px; min-height: 24px; }
-QScrollBar::handle:vertical:hover { background: #ffffff; }
+QTabBar::tab:selected { background: $tab_selected_bg; color: $title; }
+QTabBar::tab:hover { color: $title; }
+
+QScrollBar:vertical { background: transparent; width: 8px; margin: 12px 2px; border-radius: 4px; }
+QScrollBar::handle:vertical { background: $scroll_handle; border-radius: 4px; min-height: 24px; }
+QScrollBar::handle:vertical:hover { background: $scroll_handle_hover; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
-QScrollBar:horizontal { background: #14161a; height: 8px; margin: 2px 12px; border-radius: 4px; }
-QScrollBar::handle:horizontal { background: #e8eaee; border-radius: 4px; min-width: 24px; }
-QScrollBar::handle:horizontal:hover { background: #ffffff; }
+QScrollBar:horizontal { background: transparent; height: 8px; margin: 2px 12px; border-radius: 4px; }
+QScrollBar::handle:horizontal { background: $scroll_handle; border-radius: 4px; min-width: 24px; }
+QScrollBar::handle:horizontal:hover { background: $scroll_handle_hover; }
 QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }
 QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 """
 
-# 图标路径要用绝对路径：打包后程序所在目录会变
-QSS = QSS.replace("@ASSETS@", str(ASSETS).replace("\\", "/"))
+
+def build_qss(key="dark"):
+    import string
+    t = THEMES.get(key or "dark", THEMES["dark"])
+    s = string.Template(QSS_TEMPLATE).substitute(t)
+    return s.replace("@ASSETS@", str(ASSETS).replace("\\", "/"))
+
+
+QSS = build_qss("dark")
 
 
 def app_icon() -> QIcon:
@@ -321,12 +463,12 @@ class DarkMsg(QDialog):
         v.setSpacing(14)
 
         head = QLabel(title)
-        head.setStyleSheet("color:#f0f2f5; font-size:17px; font-weight:600;")
+        head.setObjectName("DialogTitle")
         v.addWidget(head)
 
         body = QLabel(text)
         body.setWordWrap(True)
-        body.setStyleSheet("color:#b9bec7; font-size:14.5px; line-height:150%;")
+        body.setObjectName("DialogBody")
         v.addWidget(body)
 
         row = QHBoxLayout()
@@ -376,12 +518,12 @@ class UpdateMsg(QDialog):
         v.setSpacing(14)
 
         head = QLabel(title)
-        head.setStyleSheet("color:#f0f2f5; font-size:17px; font-weight:600;")
+        head.setObjectName("DialogTitle")
         v.addWidget(head)
 
         body = QLabel(text)
         body.setWordWrap(True)
-        body.setStyleSheet("color:#b9bec7; font-size:14.5px; line-height:150%;")
+        body.setObjectName("DialogBody")
         v.addWidget(body)
 
         row = QHBoxLayout()
@@ -535,6 +677,69 @@ class LoginProbe(QThread):
                 pass
 
 
+class InnerScrollArea(QScrollArea):
+    """嵌套在整页滚动区里的小滚动区：滚到尽头也别带动外层页面"""
+
+    def wheelEvent(self, e):
+        sb = self.verticalScrollBar()
+        if sb is not None and sb.maximum() > sb.minimum():
+            super().wheelEvent(e)
+        e.accept()
+
+
+class TitleBar(QWidget):
+    """无边框窗口的标题栏：可拖动、最小化、最大化、关闭"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("TitleBar")
+        self.setFixedHeight(38)
+        self._drag = None
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(14, 0, 8, 0)
+        lay.setSpacing(8)
+        t = QLabel(APP_NAME); t.setObjectName("TitleText")
+        lay.addWidget(t)
+        ver = QLabel(f"v{VERSION}"); ver.setObjectName("VersionText")
+        lay.addWidget(ver)
+        lay.addStretch(1)
+        b_min = QPushButton("—")
+        b_min.setObjectName("WinBtn")
+        b_min.setToolTip("最小化")
+        b_min.clicked.connect(self.window().showMinimized)
+        b_max = QPushButton("□")
+        b_max.setObjectName("WinBtn")
+        b_max.setToolTip("最大化 / 还原")
+        b_max.clicked.connect(self._toggle_max)
+        b_close = QPushButton("✕")
+        b_close.setObjectName("WinClose")
+        b_close.setToolTip("关闭")
+        b_close.clicked.connect(self.window().close)
+        for b in (b_min, b_max, b_close):
+            lay.addWidget(b)
+
+    def _toggle_max(self):
+        if self.window().isMaximized():
+            self.window().showNormal()
+        else:
+            self.window().showMaximized()
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            self._drag = e.globalPosition().toPoint() - self.window().frameGeometry().topLeft()
+
+    def mouseMoveEvent(self, e):
+        if self._drag is not None and (e.buttons() & Qt.LeftButton):
+            self.window().move(e.globalPosition().toPoint() - self._drag)
+
+    def mouseReleaseEvent(self, e):
+        self._drag = None
+
+    def mouseDoubleClickEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            self._toggle_max()
+
+
 class MainWindow(QMainWindow):
     # 更新检查在后台线程跑，结果用信号送回主线程
     update_found = Signal(dict)
@@ -550,25 +755,42 @@ class MainWindow(QMainWindow):
         # 按屏幕可用高度收一点：1366×768 的笔记本上 720 会顶到任务栏
         _scr = QApplication.primaryScreen()
         _avail = _scr.availableGeometry().height() if _scr else 720
-        self.resize(1040, max(560, min(720, _avail - 96)))
-        self.setStyleSheet(QSS)
+        self._theme = str(self.cfg.get("ui_theme") or "dark")
+        if self._theme not in THEMES:
+            self._theme = "dark"
+        self.setWindowFlags(Qt.FramelessWindowHint | Qt.Window)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.resize(1050, max(600, min(720, _avail - 96)))
 
         root = QWidget(); root.setObjectName("Root")
-        lay = QHBoxLayout(root)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(0)
-        lay.addWidget(self._build_sidebar())
+        self.setCentralWidget(root)
+        rl = QVBoxLayout(root)
+        rl.setContentsMargins(0, 0, 0, 0)
+        rl.setSpacing(0)
+        surface = QFrame(); surface.setObjectName("WindowSurface")
+        rl.addWidget(surface)
+        sur = QVBoxLayout(surface)
+        sur.setContentsMargins(0, 0, 0, 0)
+        sur.setSpacing(0)
+        sur.addWidget(TitleBar(self))
+
+        body = QHBoxLayout()
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(0)
+        body.addWidget(self._build_sidebar())
 
         self.stack = QStackedWidget()
         self.stack.addWidget(self._page_launch())
         self.stack.addWidget(self._page_farm())
         self.stack.addWidget(self._page_settings())
         self.stack.addWidget(self._page_log())
-        lay.addWidget(self.stack, 1)
+        body.addWidget(self.stack, 1)
+        sur.addLayout(body, 1)
 
-        self.setCentralWidget(root)
         self.statusBar().showMessage("就绪")
+        self.statusBar().hide()
         self.nav_buttons[0].setChecked(True)
+        self._apply_theme(self._theme, save=False)
         self._ready = False          # 初始化期间不触发"回主界面"
         self._filling = False        # 填关卡勾选列表时不要把信号当成用户操作
         self._on_type_changed()
@@ -609,30 +831,19 @@ class MainWindow(QMainWindow):
         self.daytimer.timeout.connect(self._maybe_remind_weekday)
         self.daytimer.start(30 * 60 * 1000)   # 每 30 分钟检查一次是否跨天
 
-    # ---------------- 侧边栏 ----------------
+    # ---------------- 左侧导航 ----------------
     def _build_sidebar(self) -> QWidget:
-        sb = QWidget(); sb.setObjectName("Sidebar")
-        sb.setFixedWidth(196)
+        sb = QFrame(); sb.setObjectName("SidePane")
+        sb.setFixedWidth(170)
         v = QVBoxLayout(sb)
-        v.setContentsMargins(12, 16, 12, 16)
+        v.setContentsMargins(8, 12, 8, 12)
         v.setSpacing(4)
 
-        t = QLabel("にじたま 工具箱"); t.setObjectName("AppTitle")
-        v.addWidget(t)
-        ver_row = QHBoxLayout()
-        ver_row.setContentsMargins(6, 0, 0, 0)
-        ver = QLabel(f"v{VERSION}")
-        ver.setObjectName("AppVer")
-        ver_row.addWidget(ver)
-        ver_row.addStretch(1)
-        v.addLayout(ver_row)
-        v.addSpacing(14)
-
         self.nav_buttons = []
-        for i, (ic, text) in enumerate([("play", "启动游戏"), ("swords", "刷本"),
+        for i, (ic, text) in enumerate([("play", "主页"), ("swords", "任务"),
                                         ("settings", "设置"), ("scroll-text", "日志")]):
             b = QPushButton(text)
-            b.setObjectName("Nav")
+            b.setObjectName("NavItem")
             b.setIcon(icon(ic))
             b.setIconSize(QSize(17, 17))
             b.setCheckable(True)
@@ -642,7 +853,61 @@ class MainWindow(QMainWindow):
             self.nav_buttons.append(b)
 
         v.addStretch(1)
+        lbl_t = QLabel("主题")
+        lbl_t.setObjectName("SideFoot")
+        v.addWidget(lbl_t)
+        self.cb_theme = QComboBox()
+        for key, name in THEME_NAMES:
+            self.cb_theme.addItem(name, key)
+        idx = self.cb_theme.findData(self._theme)
+        self.cb_theme.setCurrentIndex(idx if idx >= 0 else 0)
+        self.cb_theme.currentIndexChanged.connect(self._on_theme_changed)
+        v.addWidget(self.cb_theme)
+        v.addSpacing(4)
+        self.lbl_conn = QLabel("")
+        self.lbl_conn.setObjectName("SideFoot")
+        v.addWidget(self.lbl_conn)
         return sb
+
+    def _apply_theme(self, key, save=True):
+        global QSS, UI_THEME
+        key = key if key in THEMES else "dark"
+        UI_THEME = key
+        QSS = build_qss(key)
+        self._theme = key
+        app = QApplication.instance()
+        if app is not None:
+            app.setStyleSheet(QSS)
+        if hasattr(self, "cb_theme"):
+            idx = self.cb_theme.findData(key)
+            if idx >= 0 and self.cb_theme.currentIndex() != idx:
+                self.cb_theme.blockSignals(True)
+                self.cb_theme.setCurrentIndex(idx)
+                self.cb_theme.blockSignals(False)
+        self._style_combo_popups(key)
+        if save:
+            self.cfg["ui_theme"] = key
+            config.save(self.cfg)
+
+    def _on_theme_changed(self, idx):
+        key = self.cb_theme.itemData(idx) or "dark"
+        self._apply_theme(key)
+
+    def _style_combo_popups(self, key):
+        t = THEMES.get(key, THEMES["dark"])
+        css = (
+            "QFrame { background: %s; border: 1px solid %s; border-radius: 8px; }"
+            " QAbstractItemView { background: %s; color: %s; border: none; outline: none;"
+            " selection-background-color: %s; selection-color: %s; }"
+        ) % (t["popup_bg"], t["input_border"], t["popup_bg"], t["input_text"],
+             t["accent"], t["primary_text"])
+        for cb in self.findChildren(QComboBox):
+            try:
+                popup = cb.view().window()
+                if popup is not None and popup is not self:
+                    popup.setStyleSheet(css)
+            except Exception:
+                pass
 
     def _goto(self, idx):
         self.stack.setCurrentIndex(idx)
@@ -683,13 +948,6 @@ class MainWindow(QMainWindow):
         self.lbl_run_cfg.setObjectName("CardSub")
         c3.add_right(self.lbl_run_cfg)
         v.addWidget(c3)
-
-        # 连接状态（自动刷新）
-        c4 = Card("circle-dot", "游戏窗口")
-        self.lbl_conn = QLabel("")
-        self.lbl_conn.setObjectName("CardSub")
-        c4.add_right(self.lbl_conn)
-        v.addWidget(c4)
 
         c5 = Card("scroll-text", "帮助", "点击这里查看使用说明和功能说明", clickable=True)
         c5.clicked.connect(self.show_docs)
@@ -826,9 +1084,12 @@ class MainWindow(QMainWindow):
         v.setContentsMargins(22, 20, 22, 20)
         v.setSpacing(14)
 
-        head = QLabel("刷本")
-        head.setStyleSheet("color:#f0f2f5; font-size:20px; font-weight:600;")
-        v.addWidget(head)
+        head_row = QHBoxLayout()
+        head = QLabel("任务")
+        head.setObjectName("PageTitle")
+        head_row.addWidget(head)
+        head_row.addStretch(1)
+        v.addLayout(head_row)
 
         # 运行模式（可展开/收起，完成后并入其中）
         self.acc_mode = Accordion("swords", "运行设置")
@@ -916,7 +1177,7 @@ class MainWindow(QMainWindow):
         self.cb_mode.currentIndexChanged.connect(self._on_mode_changed)
         self.cb_after.currentIndexChanged.connect(lambda _i: self._refresh_mode_title())
         self._refresh_mode_title()
-        v.addWidget(self.acc_mode)
+        # 运行设置整行放在两栏下面，宽度够放下两行三列
         self.acc_mode.set_open(True)      # 运行设置默认展开，里面装的是常用项
 
         # 任务设置
@@ -959,7 +1220,7 @@ class MainWindow(QMainWindow):
         self.cb_chapter.currentIndexChanged.connect(self._on_chapter_changed)
         self.btn_read_chapters = QPushButton("读取话列表")
         self.btn_read_chapters.setObjectName("Ghost")
-        self.btn_read_chapters.setFixedWidth(96)   # 和「读取关卡」同宽
+        self.btn_read_chapters.setFixedWidth(116)
         self.btn_read_chapters.clicked.connect(self.read_chapters_list)
         # 曜日任務没有「话」这一层，那一行空着浪费，放个「金曜日（周五）」
         self.lbl_weekday = QLabel("")
@@ -975,8 +1236,7 @@ class MainWindow(QMainWindow):
         self.lst_stages = CheckList()
         self.lst_stages.setMinimumWidth(420)
         self.lst_stages.setMaximumWidth(600)
-        self.lst_stages.setMinimumHeight(84)
-        self.lst_stages.setMaximumHeight(132)
+        self.lst_stages.setFixedHeight(132)   # 固定高度，别跟着关卡数量忽高忽矮
         self.lst_stages.itemChanged.connect(self._on_stage_item_changed)
         self.lbl_stage_tag = QLabel("关卡")
         self.lbl_stage_tag.setFixedWidth(44)     # 和「副本」「话」等宽，三行的左边界才齐
@@ -989,14 +1249,14 @@ class MainWindow(QMainWindow):
         self._plan_pad = QWidget()
         self._plan_pad.setFixedWidth(0)
         rowplan.addWidget(self._plan_pad)
-        self.plan_scroll = QScrollArea()
+        self.plan_scroll = InnerScrollArea()
         self.plan_scroll.setWidgetResizable(True)
         self.plan_scroll.setFrameShape(QFrame.NoFrame)
         # 只留竖向滚动条：横向的会盖住右列的字
         self.plan_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.plan_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         self.plan_scroll.setFixedHeight(90)     # 两行半：28 × 2 + 间距 6，再露出半行，一眼能看出下面还有
-        self.plan_scroll.setMaximumWidth(560)
+        self.plan_scroll.setMaximumWidth(600)
         self.chip_box = QWidget()
         self.chip_lay = QGridLayout(self.chip_box)
         self.chip_lay.setContentsMargins(0, 0, 12, 0)   # 右边留出滚动条的位置
@@ -1009,20 +1269,28 @@ class MainWindow(QMainWindow):
         self._auto_timer = QTimer(self)
         self._auto_timer.setInterval(30)
         self._auto_timer.timeout.connect(self._autoscroll_tick)
-        rowplan.addWidget(self.plan_scroll)
-        rowplan.addStretch(1)
+        rowplan.addWidget(self.plan_scroll, 1)
         col.addLayout(rowplan)
 
         rowp = QHBoxLayout()
         self.lbl_pick = QLabel("")
-        self.lbl_pick.setStyleSheet("color:#7c828d; font-size:13.5px;")
+        self.lbl_pick.setObjectName("CardSub")
         rowp.addWidget(self.lbl_pick, 1)
         col.addLayout(rowp)
 
         c3.right.addLayout(col)
-        v.addWidget(c3)
 
-        ctl = QHBoxLayout()
+        rbox = QFrame()
+        rbox.setObjectName("Card")
+        rcol = QVBoxLayout(rbox)
+        rcol.setContentsMargins(14, 10, 14, 10)
+        rcol.setSpacing(6)
+        top_row = QHBoxLayout()
+        top_row.setSpacing(8)
+        rtitle = QLabel("运行控制")
+        rtitle.setObjectName("CardTitle")
+        top_row.addWidget(rtitle)
+
         # 只勾一个关卡时出现：勾上一就不数场次，一直打这一关
         self.ck_loop = QCheckBox("一直刷")
         self.ck_loop.setObjectName("LoopCk")
@@ -1030,42 +1298,107 @@ class MainWindow(QMainWindow):
             "只勾一个关卡时可用。勾上就不数场次，一直打这一关，直到点「停止」。\n"
             "负伤、魂守不足这些还是会照常停下来处理。")
         self.ck_loop.setVisible(False)
+        self.ck_loop.setFixedHeight(22)
         self.ck_loop.toggled.connect(lambda _v: self._refresh_plan_text())
-        ctl.addWidget(self.ck_loop)
-        ctl.addSpacing(10)
+        top_row.addWidget(self.ck_loop)
+        top_row.addStretch(1)
+
         self.btn_start = QPushButton("开始刷本")
-        self.btn_start.setObjectName("Primary")
-        self.btn_start.setMinimumHeight(38)
+        self.btn_start.setObjectName("RunPrimary")
+        self.btn_start.setFixedHeight(30)
         self.btn_start.clicked.connect(self.on_start)
         self.btn_pause = QPushButton("暂停")
-        self.btn_pause.setObjectName("Ghost")
-        self.btn_pause.setMinimumHeight(38)
+        self.btn_pause.setObjectName("RunGhost")
+        self.btn_pause.setFixedHeight(30)
         self.btn_pause.setEnabled(False)
         self.btn_pause.setToolTip("立刻停手；正在打的那一场会自己打完，停在结算界面，点「继续」接着刷")
         self.btn_pause.clicked.connect(self.on_pause)
         self.btn_stop = QPushButton("停止")
-        self.btn_stop.setObjectName("Ghost")
-        self.btn_stop.setMinimumHeight(38)
+        self.btn_stop.setObjectName("RunGhost")
+        self.btn_stop.setFixedHeight(30)
         self.btn_stop.setEnabled(False)
         self.btn_stop.clicked.connect(self.on_stop)
-        ctl.addWidget(self.btn_start, 2)
-        ctl.addWidget(self.btn_pause, 1)
-        ctl.addWidget(self.btn_stop, 1)
-        v.addLayout(ctl)
+        top_row.addWidget(self.btn_start)
+        top_row.addWidget(self.btn_pause)
+        top_row.addWidget(self.btn_stop)
+        rcol.addLayout(top_row)
 
+        bottom_row = QHBoxLayout()
+        bottom_row.setSpacing(10)
         self.progress = QProgressBar()
-        self.progress.setFixedHeight(12)
+        self.progress.setFixedHeight(10)
         self.progress.setTextVisible(False)
         self.progress.setValue(0)
-        v.addWidget(self.progress)
+        bottom_row.addWidget(self.progress, 1)
 
         self.lbl_state = QLabel("未开始")
         self.lbl_state.setObjectName("State")
-        v.addWidget(self.lbl_state)
+        bottom_row.addWidget(self.lbl_state)
+        rcol.addLayout(bottom_row)
+
+        lbox = QFrame()
+        lbox.setObjectName("Card")
+        lcol = QVBoxLayout(lbox)
+        lcol.setContentsMargins(16, 14, 16, 14)
+        lcol.setSpacing(6)
+        ltitle = QLabel("最近日志")
+        ltitle.setObjectName("CardTitle")
+        lcol.addWidget(ltitle)
+        self.lbl_recent = QLabel("还没有日志")
+        self.lbl_recent.setObjectName("CardSub")
+        self.lbl_recent.setWordWrap(True)
+        self.lbl_recent.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+        self.lbl_recent.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        lcol.addWidget(self.lbl_recent, 1)
+
+        tab_row = QHBoxLayout()
+        tab_row.setSpacing(4)
+        self._farm_tab_btns = []
+        for i, name in enumerate(("任务", "运行设置", "最近日志")):
+            b = QPushButton(name)
+            b.setObjectName("SubTab")
+            b.setCheckable(True)
+            b.setCursor(Qt.PointingHandCursor)
+            b.clicked.connect(lambda _=False, idx=i: self._show_farm_tab(idx))
+            tab_row.addWidget(b)
+            self._farm_tab_btns.append(b)
+        tab_row.addStretch(1)
+        v.addLayout(tab_row)
+
+        p_task = QWidget(); p_task.setObjectName("TabPage")
+        l_task = QVBoxLayout(p_task)
+        l_task.setContentsMargins(0, 0, 0, 0)
+        l_task.setSpacing(12)
+        l_task.addWidget(rbox)
+        l_task.addWidget(c3)
+        l_task.addStretch(1)
+
+        p_run = QWidget(); p_run.setObjectName("TabPage")
+        l_run = QVBoxLayout(p_run)
+        l_run.setContentsMargins(0, 0, 0, 0)
+        l_run.setSpacing(12)
+        l_run.addWidget(self.acc_mode)
+        l_run.addStretch(1)
+
+        p_log = QWidget(); p_log.setObjectName("TabPage")
+        l_log = QVBoxLayout(p_log)
+        l_log.setContentsMargins(0, 0, 0, 0)
+        l_log.setSpacing(12)
+        l_log.addWidget(lbox, 1)
+
+        self._farm_pages = [p_task, p_run, p_log]
+        for p in self._farm_pages:
+            v.addWidget(p)
         v.addStretch(1)
+        self._show_farm_tab(0)
         self.farm_scroll.setWidget(w)
         outer.addWidget(self.farm_scroll)
         return page
+
+    def _show_farm_tab(self, idx):
+        for i, (b, p) in enumerate(zip(self._farm_tab_btns, self._farm_pages)):
+            b.setChecked(i == idx)
+            p.setVisible(i == idx)
 
     # ---------------- 页面3：设置 ----------------
     def _page_settings(self) -> QWidget:
@@ -1075,7 +1408,7 @@ class MainWindow(QMainWindow):
         v.setSpacing(14)
 
         head = QLabel("设置")
-        head.setStyleSheet("color:#f0f2f5; font-size:20px; font-weight:600;")
+        head.setObjectName("PageTitle")
         v.addWidget(head)
 
         c1 = Card("monitor", "窗口大小")
@@ -1184,7 +1517,7 @@ class MainWindow(QMainWindow):
         v.setSpacing(12)
 
         head = QLabel("日志")
-        head.setStyleSheet("color:#f0f2f5; font-size:20px; font-weight:600;")
+        head.setObjectName("PageTitle")
         v.addWidget(head)
 
         self.txt_log = QPlainTextEdit()
@@ -1196,7 +1529,7 @@ class MainWindow(QMainWindow):
 
         row = QHBoxLayout()
         b1 = QPushButton("清空"); b1.setObjectName("Ghost")
-        b1.clicked.connect(lambda: self.txt_log.clear())
+        b1.clicked.connect(self._clear_logs)
         b2 = QPushButton("复制全部"); b2.setObjectName("Ghost")
         b2.clicked.connect(self._copy_log)
         b3 = QPushButton("错误日志"); b3.setObjectName("Ghost")
@@ -1380,17 +1713,7 @@ class MainWindow(QMainWindow):
             self._plan_pad.setVisible(has)
             # 左边空出「关卡」标签那么宽，跟上面的列表对齐
             self._plan_pad.setFixedWidth(self.lbl_stage_tag.sizeHint().width())
-            # 宽度要跟着方块数长：QScrollArea 不会因为内部重建就重算 sizeHint，
-            # 不显式设最小宽度的话它一直停在「一块方块」的宽度，第二块只能露个边
-            # （1.8.11 之前就是这样，勾第 2 关时两块被压成一半宽）
-            if has:
-                # 不能读 chip_lay.sizeHint()：刚 addWidget 完它还没重算，会拿到旧值
-                first_row = self._chips[:2]
-                need = 12 + sum(ch.sizeHint().width() for ch in first_row) \
-                    + 6 * (len(first_row) - 1)
-                self.plan_scroll.setMinimumWidth(min(560, need))
-            else:
-                self.plan_scroll.setMinimumWidth(0)
+            # 计划框宽度交给布局撑满，和上面的关卡列表同宽；内容多了在框里滚
             self.plan_scroll.updateGeometry()
             self.plan_scroll.setToolTip(
                 "顺序跟关卡列表走，去【设置】里切回「按勾选先后」才能拖"
@@ -1726,7 +2049,7 @@ class MainWindow(QMainWindow):
         self._weekday_refilled = True
 
         # 1.9.8：不再弹窗问「去读吗」。assets/weekday_pool.json 里就有每天该有的关卡
-        # （从游戏主数据表抽的），直接拿来把列表和勾选填好，一关一次全勾上。
+        # （从游戏主数据表抽的），直接拿来把列表填好；勾选不自动勾，由用户自己挑。
         # 池子可能比游戏旧，所以开刷前还会拿游戏里的实际名单核一遍，不会点错关。
         pool = weekdaylog.pool_stages(lang=self.cfg.get("lang_mode", "auto"))
         if pool:
@@ -1734,28 +2057,29 @@ class MainWindow(QMainWindow):
                 self.append_log(f">>> 游戏日变了（{old_day} → {today}），按曜日池子重填")
             prev_stages = list(wk.get("stages") or [])
             wk["stages"] = pool
-            # 勾选按「用户挑的」走，别每次都全选一遍。
-            # 以前这里一律全选，重启一次就把手上挑好的关卡盖掉了。
-            if old_day and old_day != today:
-                wk["picked"] = False          # 新的一天，池子重新填
+            # 曜日池子只负责把当天的关卡列出来，不再自动勾选任何关。
+            # 跨天清掉昨天的勾选，同一天保留用户已经勾好的（次数也保留）。
+            new_day = bool(old_day and old_day != today)
             keys = {(s.get("title", ""), s.get("sub", "")) for s in pool}
-            keep = [s for s in (wk.get("selected") or [])
-                    if isinstance(s, dict)
-                    and (s.get("title", ""), s.get("sub", "")) in keys]
             old_sel = [s for s in (wk.get("selected") or []) if isinstance(s, dict)]
-            if keep:
-                wk["selected"] = keep         # 今天挑过的照旧，次数也保留
-            elif old_sel and wk.get("picked"):
-                # 名字一个都对不上（换了语言、池子更新）：勾选先留着，
-                # 记住旧名单的顺序，稍后拿游戏里的真名单按顺序对回去
-                wk["stages_prev"] = prev_stages
-                wk["selected"] = old_sel
-                self._stage_sync = True
-            elif wk.get("picked"):
-                wk["selected"] = []           # 用户主动全取消过，别自动又勾上
+            if new_day:
+                wk["selected"] = []
+                wk["picked"] = False          # 新的一天，等用户自己勾
             else:
-                wk["selected"] = [{"title": s["title"], "sub": s["sub"], "times": 1}
-                                  for s in pool]
+                keep = [s for s in old_sel
+                        if (s.get("title", ""), s.get("sub", "")) in keys]
+                if keep:
+                    wk["selected"] = keep         # 今天挑过的照旧，次数也保留
+                elif old_sel and wk.get("picked"):
+                    # 名字一个都对不上（换了语言、池子更新）：勾选先留着，
+                    # 记住旧名单的顺序，稍后拿游戏里的真名单按顺序对回去
+                    wk["stages_prev"] = prev_stages
+                    wk["selected"] = old_sel
+                    self._stage_sync = True
+                elif wk.get("picked"):
+                    wk["selected"] = []           # 用户主动全取消过，别自动又勾上
+                else:
+                    wk["selected"] = []           # 没勾过也别自动勾，等用户自己挑
             wk["day"] = today
             wk["source"] = "pool"
             self.cfg["weekday_remind_day"] = today
@@ -1947,7 +2271,22 @@ class MainWindow(QMainWindow):
     def append_log(self, text: str):
         self.txt_log.appendPlainText(text)
         self.txt_log.moveCursor(QTextCursor.End)
+        # 刷本页右侧的「最近日志」只显示最后几行
+        buf = getattr(self, "_recent_lines", None)
+        if buf is None:
+            buf = self._recent_lines = []
+        buf.append(str(text))
+        if len(buf) > 4:
+            del buf[:-4]
+        if hasattr(self, "lbl_recent"):
+            self.lbl_recent.setText("\n".join(buf))
         sessionlog.write(text, paths.DATA_DIR / "session.log")
+
+    def _clear_logs(self):
+        self.txt_log.clear()
+        self._recent_lines = []
+        if hasattr(self, "lbl_recent"):
+            self.lbl_recent.setText("还没有日志")
 
     def _copy_log(self):
         QApplication.clipboard().setText(self.txt_log.toPlainText())
