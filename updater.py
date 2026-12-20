@@ -131,12 +131,24 @@ def fetch_latest(timeout=5):
     return info
 
 
-def download(url, dst, timeout=60):
-    """下载到 dst，直连失败自动走镜像。返回 (ok, msg)"""
+def download(url, dst, timeout=60, progress=None, status=None):
+    """
+    下载到 dst，直连失败自动走镜像。返回 (ok, msg)。
+
+    progress(got, total)：已经下载多少字节、总大小（拿不到总大小就是 0）。
+    status(msg)：当前在干什么（连服务器 / 正在试备用源），给界面显示用。
+    """
     dst = Path(dst)
     dst.parent.mkdir(parents=True, exist_ok=True)
     last = ""
-    for u in (url,) + tuple(m + url for m in MIRRORS):
+    urls = (url,) + tuple(m + url for m in MIRRORS)
+    for idx, u in enumerate(urls):
+        if status is not None:
+            try:
+                status("正在连接更新服务器…" if idx == 0
+                       else "直连失败，正在尝试备用下载源 %d/%d…" % (idx, len(urls) - 1))
+            except Exception:
+                pass
         try:
             import requests
             with requests.get(u, stream=True, timeout=(6, 30)) as r:
@@ -144,10 +156,22 @@ def download(url, dst, timeout=60):
                     last = "HTTP %s" % r.status_code
                     continue
                 tmp = dst.with_name(dst.name + ".part")
+                total = 0
+                try:
+                    total = int(r.headers.get("content-length") or 0)
+                except Exception:
+                    total = 0
+                got = 0
                 with open(tmp, "wb") as f:
                     for chunk in r.iter_content(65536):
                         if chunk:
                             f.write(chunk)
+                            got += len(chunk)
+                            if progress is not None:
+                                try:
+                                    progress(got, total)
+                                except Exception:
+                                    pass
                 size = tmp.stat().st_size
                 if size < 1024:
                     tmp.unlink(missing_ok=True)

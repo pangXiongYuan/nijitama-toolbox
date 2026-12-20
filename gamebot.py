@@ -45,7 +45,33 @@ def profile_for(browser="auto") -> str:
         return str(PROFILE_EDGE)
     if b in ("custom", "other"):
         return str(PROFILE_OTHER)
+    if b == "auto":
+        # 和 find_chrome 的顺序保持一致：Edge 在就用 Edge 的目录
+        try:
+            if find_chrome("edge"):
+                return str(PROFILE_EDGE)
+        except Exception:
+            pass
     return str(PROFILE)
+
+
+def profile_has_game_login(profile_dir):
+    """
+    只看这个用户目录里有没有存过游戏（nijitama）的登录 cookie。
+    返回 True / False；cookie 文件读不了返回 None，调用方就别乱判断。
+    """
+    p = Path(str(profile_dir))
+    for rel in ("Default/Network/Cookies", "Default/Cookies"):
+        f = p / rel
+        if not f.is_file():
+            continue
+        try:
+            data = f.read_bytes().lower()
+        except OSError:
+            return None
+        if b"nijitama" in data:
+            return True
+    return False
 SHOTS = paths.SHOTS_DIR
 
 SWITCH = "https://nijitama.app/switchSession/tamacolle"

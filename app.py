@@ -13,6 +13,7 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 
 from PySide6.QtCore import (QByteArray, QRectF, QSize, Qt, QThread, QTimer, QUrl,
                             Signal)
@@ -567,6 +568,65 @@ class UpdateMsg(QDialog):
         self.accept()
 
 
+class UpdateProgress(QDialog):
+    """点「立即更新」后显示的下载进度窗"""
+
+    def __init__(self, parent, version):
+        super().__init__(parent)
+        self._done = False
+        self.setWindowTitle("正在更新")
+        self.setModal(True)
+        self.setMinimumWidth(460)
+        self.setWindowFlag(Qt.WindowCloseButtonHint, False)
+        v = QVBoxLayout(self)
+        v.setContentsMargins(20, 18, 20, 16)
+        v.setSpacing(12)
+        head = QLabel(("正在更新到 v%s" % version) if version else "正在更新")
+        head.setObjectName("DialogTitle")
+        v.addWidget(head)
+        self.lbl_stage = QLabel("正在连接更新服务器…")
+        self.lbl_stage.setObjectName("DialogBody")
+        self.lbl_stage.setWordWrap(True)
+        v.addWidget(self.lbl_stage)
+        self.bar = QProgressBar()
+        self.bar.setFixedHeight(12)
+        self.bar.setTextVisible(False)
+        self.bar.setRange(0, 0)
+        v.addWidget(self.bar)
+        self.lbl_progress = QLabel("正在准备…")
+        self.lbl_progress.setObjectName("DialogBody")
+        v.addWidget(self.lbl_progress)
+
+    def set_stage(self, text):
+        self.lbl_stage.setText(text)
+
+    def set_progress(self, got, total):
+        if total > 0:
+            pct = max(0, min(100, int(got * 100 / total)))
+            self.bar.setRange(0, 100)
+            self.bar.setValue(pct)
+            self.lbl_progress.setText("%.1f / %.1f MB（%d%%）" % (
+                got / 1048576, total / 1048576, pct))
+        else:
+            self.bar.setRange(0, 0)
+            self.lbl_progress.setText("已下载 %.1f MB" % (got / 1048576))
+
+    def finish(self):
+        self._done = True
+        self.accept()
+
+    def reject(self):
+        if not self._done:
+            return
+        super().reject()
+
+    def closeEvent(self, e):
+        if not self._done:
+            e.ignore()
+            return
+        super().closeEvent(e)
+
+
 class HelpOverlay(QWidget):
     """
     内置帮助面板：盖在主窗口上面，不另开窗口。
@@ -762,6 +822,7 @@ class MainWindow(QMainWindow):
     # 更新检查在后台线程跑，结果用信号送回主线程
     update_found = Signal(dict)
     update_done = Signal(bool, str)
+    update_progress = Signal(int, int, str)
 
     def __init__(self):
         super().__init__()
@@ -841,6 +902,7 @@ class MainWindow(QMainWindow):
         # 更新检查：后台线程跑、结果用信号回主线程；顺手清掉上次更新留下的残渣
         self.update_found.connect(self._on_update_found)
         self.update_done.connect(self._on_update_done)
+        self.update_progress.connect(self._on_update_progress)
         updater.cleanup_leftovers()
         QTimer.singleShot(8000, self._check_update)
 
@@ -849,6 +911,7 @@ class MainWindow(QMainWindow):
         self.daytimer = QTimer(self)
         self.daytimer.timeout.connect(self._maybe_remind_weekday)
         self.daytimer.start(30 * 60 * 1000)   # 每 30 分钟检查一次是否跨天
+        QTimer.singleShot(3000, self._check_profile_mismatch)
 
     # ---------------- 左侧导航 ----------------
     def _build_sidebar(self) -> QWidget:
@@ -2199,16 +2262,39 @@ class MainWindow(QMainWindow):
         url = info.get("update_url")
         if not url:
             return
-        self.append_log(f">>> 正在下载更新 {info.get('version')} …")
+        ver = info.get("version") or ""
+        self._update_dlg = UpdateProgress(self, ver)
+        self._update_dlg.show()
+        self.append_log(f">>> 正在下载更新 {ver} …")
         self.statusBar().showMessage("下载更新…")
         threading.Thread(target=self._download_update, args=(url,), daemon=True).start()
+
+    def _on_update_progress(self, got, total, msg):
+        dlg = getattr(self, "_update_dlg", None)
+        if dlg is None:
+            return
+        if msg:
+            dlg.set_stage(msg)
+            if "连接" in msg or "备用" in msg:
+                dlg.bar.setRange(0, 0)
+            elif "下载完成" in msg:
+                dlg.bar.setRange(0, 100)
+                dlg.bar.setValue(100)
+        else:
+            dlg.set_progress(got, total)
 
     def _download_update(self, url):
         ok, msg = False, ""
         try:
             dst = paths.DATA_DIR / "update.zip"
-            ok, msg = updater.download(url, dst)
+            self.update_progress.emit(0, 0, "正在连接更新服务器…")
+            ok, msg = updater.download(
+                url, dst,
+                progress=lambda got, total: self.update_progress.emit(
+                    int(got), int(total), ""),
+                status=lambda s: self.update_progress.emit(0, 0, s))
             if ok:
+                self.update_progress.emit(0, 0, "下载完成，正在解压并替换程序…")
                 ok, msg = updater.install_update(dst)
         except Exception as e:
             ok, msg = False, str(e)
@@ -2216,6 +2302,13 @@ class MainWindow(QMainWindow):
 
     def _on_update_done(self, ok, msg):
         self.statusBar().showMessage("就绪")
+        dlg = getattr(self, "_update_dlg", None)
+        if dlg is not None:
+            try:
+                dlg.finish()
+            except Exception:
+                pass
+            self._update_dlg = None
         if ok:
             DarkMsg.info(self, "更新已就绪",
                          "新版本已经下载好，程序会自己关掉再打开。\n\n"
@@ -2434,8 +2527,46 @@ class MainWindow(QMainWindow):
         self._refresh_run_cfg()
         self.statusBar().showMessage("设置已保存", 3000)
 
+    def _check_profile_mismatch(self):
+        """启动时看一眼当前浏览器的用户目录有没有游戏登录记录；
+        没有但别的目录有，多半是换过浏览器或手动改过文件夹。"""
+        if getattr(self, "_profile_mismatch_warned", False):
+            return
+        try:
+            browser = str(self.cb_browser.currentData() or self.cfg.get("browser") or "edge")
+            cur = Path(gamebot.profile_for(browser)).resolve()
+        except Exception:
+            return
+        if gamebot.profile_has_game_login(cur) is not False:
+            return
+        others = [
+            ("Chrome", Path(gamebot.PROFILE)),
+            ("Edge", Path(gamebot.PROFILE_EDGE)),
+            ("自定义", Path(gamebot.PROFILE_OTHER)),
+        ]
+        found = []
+        for label, p in others:
+            try:
+                if p.resolve() == cur:
+                    continue
+            except Exception:
+                continue
+            if gamebot.profile_has_game_login(p) is True:
+                found.append("%s（%s）" % (label, p.name))
+        if not found:
+            return
+        self._profile_mismatch_warned = True
+        msg = ("当前设置的浏览器用户目录里没找到游戏登录记录，\n"
+               "但「" + "、".join(found) + "」目录里有登录记录。\n\n"
+               "如果之前手动改过文件夹，或者从老版本换过来，\n"
+               "去【设置】→「浏览器」选对浏览器，或把原来的目录改名换回来。\n"
+               "操作前先把浏览器和工具箱都关掉。")
+        self.append_log("!!! " + msg.replace("\n", " "))
+        DarkMsg.info(self, "浏览器目录可能对不上", msg)
+
     def open_game(self):
         from gamebot import chrome_args, clean_session_restore, find_chrome, profile_for
+        self._check_profile_mismatch()
         _browser = str(self.cb_browser.currentData() or "edge")
         _custom = self._browser_path
         exe = find_chrome(_browser, _custom)

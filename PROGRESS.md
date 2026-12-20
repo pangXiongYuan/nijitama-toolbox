@@ -1,7 +1,7 @@
 # にじたま 工具箱 —— 项目交接文档
 
 > 给「重新开始一个会话的 AI」看。
-> 最后更新：2026-12-21，版本 **1.13.2**
+> 最后更新：2026-12-21，版本 **1.13.3**
 > 新会话请先读完这份 + `CHANGELOG.md` 最近十来个版本，就能直接接手；更早的历史在 `CHANGELOG-旧版本.md`，不用读。
 
 ---
@@ -527,8 +527,16 @@ Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" |
 
 ## 十二、交接状态（2026-12-21）
 
-**当前**：版本 **1.13.2**，**已打包、已发版**。
-tag `v1.13.2`，Release 上两个 zip 都在；线上最新就是这版。
+**当前**：版本 **1.13.3**，**已打包、已发版**。
+tag `v1.13.3`，Release 上两个 zip 都在；线上最新就是这版。
+
+**1.13.3 改了什么**（细节见 CHANGELOG）
+
+- 自动更新下载进度窗：`updater.download(progress=, status=)` + `app.UpdateProgress`，显示连接状态和 MB/百分比，下载完解压替换
+- 浏览器设置和用户目录对不上时提示：`profile_has_game_login()` + `_check_profile_mismatch()`，启动 3 秒后和点「启动」时各查一次；当前浏览器目录没登录记录、别的目录有就写日志并弹窗（只弹一次），提示去设置换浏览器或把旧目录改名换回来
+- `profile_for("auto")` 跟 `find_chrome` 一样 Edge 优先，有 Edge 时用 `profile-edge/`（修掉自动浏览器错用 Chrome 目录）
+- `app.py` 补 `from pathlib import Path`，读 Chrome 启动日志不再被吞 NameError
+- 验证：`py_compile` 通过；临时目录测了 `profile_has_game_login` 空目录/有 cookie、`profile_for("auto")` 有/无 Edge、离屏 `_check_profile_mismatch` 只弹一次
 
 **1.13.2 改了什么**（细节见 CHANGELOG）
 
@@ -563,15 +571,15 @@ tag `v1.13.2`，Release 上两个 zip 都在；线上最新就是这版。
 **下次发版**：重打包 → `make_release_zip.py` → 按本节下面的 API 流程推代码、
 建 tag、传两个 zip（update 必须带 `docs/使用说明.txt` + `docs/功能说明.md`）。
 
-打包产物（1.13.2，2026-12-21 构建）：
+打包产物（1.13.3，2026-12-21 构建）：
 
 | 文件 | 大小 | 说明 |
 |---|---|---|
 | `dist/nijitama-toolbox/` | 约 225 MB | onedir 产物目录 |
-| `dist/nijitama-toolbox-v1.13.2-full.zip` | 87.85 MB | 整包，第一次用下这个 |
-| `dist/nijitama-toolbox-v1.13.2-update.zip` | 5.50 MB | exe + docs 两份说明，老用户覆盖即更新 |
+| `dist/nijitama-toolbox-v1.13.3-full.zip` | 88.60 MB | 整包，第一次用下这个 |
+| `dist/nijitama-toolbox-v1.13.3-update.zip` | 5.51 MB | exe + docs 两份说明，老用户覆盖即更新 |
 
-桌面 `D:\Deskstop\nijitama-toolbox-v1.13.2-full.zip` 也放了一份（给朋友用）。
+桌面 `D:\Deskstop\nijitama-toolbox-v1.13.3-full.zip` 也放了一份（给朋友用）。
 
 exe 单独约 5.78 MB。两个 zip 由 `make_release_zip.py` 生成，别再手搓。
 
