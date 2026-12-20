@@ -79,6 +79,7 @@ def _curl_json(url, resolve=None, timeout=12):
     cmd.append(url)
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout + 3,
+                           encoding="utf-8", errors="replace",
                            creationflags=_NO_WINDOW)
         if p.returncode == 0 and (p.stdout or "").strip():
             return json.loads(p.stdout)
