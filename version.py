@@ -12,7 +12,7 @@ version.py —— 版本号的唯一来源
 """
 
 APP_NAME = "にじたま 工具箱"
-VERSION = "1.13.0"
-BUILD_DATE = "2026-12-19"
+VERSION = "1.13.1"
+BUILD_DATE = "2026-12-21"
 
 __version__ = VERSION

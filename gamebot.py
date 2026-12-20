@@ -13,6 +13,7 @@ gamebot.py —— にじたま 自动化驱动封装
 """
 import os
 import re
+import shutil
 import time
 from pathlib import Path
 
@@ -3468,6 +3469,29 @@ def find_chrome(browser="auto", custom_path=""):
     return None
 
 
+def clean_session_restore(profile_dir):
+    """
+    启动工具箱专用的浏览器前，清掉上次会话留下的标签页记录。
+
+    旧 profile 改名后，Edge/Chrome 会按里面的「继续上次打开的网页」把旧标签
+    恢复出来，再加上命令行里的游戏地址，就会变成两个标签页。
+    专用 profile 不需要恢复旧标签，清掉这些会话文件就行。
+    """
+    p = Path(str(profile_dir))
+    for rel in ("Default/Sessions", "Sessions"):
+        d = p / rel
+        if d.is_dir():
+            shutil.rmtree(d, ignore_errors=True)
+    for base_dir in (p, p / "Default"):
+        for name in ("Current Session", "Current Tabs", "Last Session", "Last Tabs"):
+            try:
+                f = base_dir / name
+                if f.exists():
+                    f.unlink()
+            except OSError:
+                pass
+
+
 def chrome_args(gpu_mode="auto", width=1024, height=600, maximized=False,
                 headless=False, mute=False, profile=None, port=9222):
     """
@@ -3483,6 +3507,9 @@ def chrome_args(gpu_mode="auto", width=1024, height=600, maximized=False,
         "--no-sandbox",
         "--no-first-run",
         "--no-default-browser-check",
+        # 别在启动时恢复上次会话的标签页（浏览器自己的设置优先时也由启动前清理兜底）
+        "--disable-restore-session-state",
+        "--hide-crash-restore-bubble",
         # 关掉端侧 AI 模型下载和组件更新，避免 profile 膨胀到几个 GB
         # 后两个 ms* 是 Edge 私有的省电功能（睡眠标签页、效率模式），
         # Chrome 不认识这些名字会直接忽略，留着不影响。
@@ -3531,6 +3558,7 @@ def spawn_chrome(profile_dir=None, port=9222, width=1024, height=600,
         raise RuntimeError("找不到浏览器：检查设置里的「浏览器」，或改回「自动」")
 
     profile_dir = str(profile_dir or profile_for(browser))
+    clean_session_restore(profile_dir)
     args = [exe] + chrome_args(
         gpu_mode=gpu_mode, width=width, height=height, maximized=maximized,
         headless=headless, mute=mute, profile=profile_dir, port=port) + [SWITCH]

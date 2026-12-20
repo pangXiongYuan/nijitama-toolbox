@@ -1,7 +1,7 @@
 # にじたま 工具箱 —— 项目交接文档
 
 > 给「重新开始一个会话的 AI」看。
-> 最后更新：2026-12-19，版本 **1.13.0**
+> 最后更新：2026-12-21，版本 **1.13.1**
 > 新会话请先读完这份 + `CHANGELOG.md` 最近十来个版本，就能直接接手；更早的历史在 `CHANGELOG-旧版本.md`，不用读。
 
 ---
@@ -525,12 +525,18 @@ Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" |
 
 ---
 
-## 十二、交接状态（2026-12-19）
+## 十二、交接状态（2026-12-21）
 
-**当前**：版本 **1.13.0**，**已打包、已发版**。
-tag `v1.13.0`，Release 上两个 zip 都在；线上最新就是这版。
+**当前**：版本 **1.13.1**，**已打包、已发版**。
+tag `v1.13.1`，Release 上两个 zip 都在；线上最新就是这版。
 
-**1.13.0 改了什么**（细节见 CHANGELOG）
+**1.13.1 改了什么**（细节见 CHANGELOG）
+
+- 按钮加了按下、焦点和禁用反馈；主页启动按钮连上游戏后变灰显示「游戏中」，关掉窗口恢复「启动」
+- 计划次数框整块显示文本输入光标
+- 旧 profile 启动会多开恢复的旧标签页：启动前清会话记录，并加启动参数禁用会话恢复
+
+**1.13.0 改了什么**（历史记录）
 
 - 全新 Fluent 风格界面：左侧导航（主页 / 任务 / 设置 / 日志），无边框窗口 + 自绘标题栏
 - 深色 / 半透明 / 亮色三套主题，默认深色，切换记在 `config.json` 的 `ui_theme`
@@ -553,17 +559,17 @@ tag `v1.13.0`，Release 上两个 zip 都在；线上最新就是这版。
 **下次发版**：重打包 → `make_release_zip.py` → 按本节下面的 API 流程推代码、
 建 tag、传两个 zip（update 必须带 `docs/使用说明.txt` + `docs/功能说明.md`）。
 
-打包产物（1.13.0，2026-12-19 构建）：
+打包产物（1.13.1，2026-12-21 构建）：
 
 | 文件 | 大小 | 说明 |
 |---|---|---|
-| `dist/nijitama-toolbox/` | 224.7 MB | onedir 产物目录 |
-| `dist/nijitama-toolbox-v1.13.0-full.zip` | 87.85 MB | 整包，第一次用下这个 |
-| `dist/nijitama-toolbox-v1.13.0-update.zip` | 5.50 MB | exe + docs 两份说明，老用户覆盖即更新 |
+| `dist/nijitama-toolbox/` | 约 225 MB | onedir 产物目录 |
+| `dist/nijitama-toolbox-v1.13.1-full.zip` | 87.86 MB | 整包，第一次用下这个 |
+| `dist/nijitama-toolbox-v1.13.1-update.zip` | 5.50 MB | exe + docs 两份说明，老用户覆盖即更新 |
 
-桌面 `D:\Deskstop\nijitama-toolbox-v1.13.0-full.zip` 也放了一份（给朋友用）。
+桌面 `D:\Deskstop\nijitama-toolbox-v1.13.1-full.zip` 也放了一份（给朋友用）。
 
-exe 单独 5.77 MB。两个 zip 由 `make_release_zip.py` 生成，别再手搓。
+exe 单独约 5.78 MB。两个 zip 由 `make_release_zip.py` 生成，别再手搓。
 
 **发版网络（2026-12-12 实测）**：`git push` 直连 `github.com:443` 还是会被 reset
 （重试三次全挂），但 `api.github.com` / `uploads.github.com` 直连正常。

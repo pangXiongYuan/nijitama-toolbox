@@ -105,6 +105,9 @@ _dark = {
     "badge_text": "#9be7c4",
     "btn_bg": "rgba(255,255,255,12)", "btn_border": "rgba(255,255,255,22)",
     "btn_hover": "rgba(255,255,255,20)", "btn_text": "#e9eef5",
+    "btn_pressed": "rgba(255,255,255,30)", "btn_pressed_border": "rgba(255,255,255,48)",
+    "primary_pressed": "#3aa9e6", "win_pressed": "rgba(255,255,255,28)",
+    "nav_pressed": "rgba(255,255,255,18)",
     "accent": "#60cdff", "primary_bg": "#4cc2ff",
     "primary_hover": "#6bcfff", "primary_text": "#06121b",
     "primary_disabled_bg": "#2c323c", "primary_disabled_text": "#687384",
@@ -156,6 +159,9 @@ _light = {
     "badge_bg": "#e3f3e9", "badge_border": "#b9dfc7", "badge_text": "#1c7c4a",
     "btn_bg": "#ffffff", "btn_border": "#cfd7e3",
     "btn_hover": "#f2f5fa", "btn_text": "#1f2937",
+    "btn_pressed": "#e2e8f0", "btn_pressed_border": "#b9c4d4",
+    "primary_pressed": "#005398", "win_pressed": "rgba(0,0,0,20)",
+    "nav_pressed": "rgba(0,0,0,18)",
     "accent": "#0067c0", "primary_bg": "#0067c0",
     "primary_hover": "#005aa8", "primary_text": "#ffffff",
     "primary_disabled_bg": "#c8d1dd", "primary_disabled_text": "#7b8798",
@@ -202,12 +208,14 @@ QPushButton#WinBtn {
   min-height: 28px; max-height: 28px;
 }
 QPushButton#WinBtn:hover { background: $win_hover; }
+QPushButton#WinBtn:pressed { background: $win_pressed; }
 QPushButton#WinClose {
   background: transparent; border: none; border-radius: 6px; color: $text;
   font-size: 14px; padding: 0px; min-width: 34px; max-width: 34px;
   min-height: 28px; max-height: 28px;
 }
 QPushButton#WinClose:hover { background: #c42b1c; color: #ffffff; }
+QPushButton#WinClose:pressed { background: #9f2318; color: #ffffff; }
 
 QLabel#AppTitle { color: $title; font-size: 17px; font-weight: 600; padding: 4px 6px; }
 QLabel#AppVer { color: $muted; font-size: 13px; padding: 0px; }
@@ -222,6 +230,7 @@ QPushButton#NavItem {
   color: $muted; padding: 9px 10px; font-size: 14px;
 }
 QPushButton#NavItem:hover { background: $nav_hover; color: $title; }
+QPushButton#NavItem:pressed { background: $nav_pressed; }
 QPushButton#NavItem:checked {
   background: $nav_check; color: $title; font-weight: 600;
   border-left: 3px solid $accent;
@@ -232,6 +241,7 @@ QPushButton#SubTab {
   color: $muted; padding: 6px 14px; font-size: 13.5px;
 }
 QPushButton#SubTab:hover { background: $nav_hover; color: $title; }
+QPushButton#SubTab:pressed { background: $nav_pressed; }
 QPushButton#SubTab:checked {
   background: $nav_check; color: $title; font-weight: 600;
   border-bottom: 2px solid $accent;
@@ -246,28 +256,36 @@ QLabel#CardSub { color: $muted; font-size: 12.5px; }
 QFrame#Banner { border-radius: 12px; }
 
 QPushButton#Primary {
-  background: $primary_bg; color: $primary_text; border: none; border-radius: 8px;
-  padding: 10px 18px; font-size: 15px; font-weight: 600;
+  background: $primary_bg; color: $primary_text; border: 1px solid transparent;
+  border-radius: 8px; padding: 10px 18px; font-size: 15px; font-weight: 600;
 }
 QPushButton#Primary:hover { background: $primary_hover; }
+QPushButton#Primary:pressed { background: $primary_pressed; }
+QPushButton#Primary:focus { border-color: $accent; }
 QPushButton#Primary:disabled { background: $primary_disabled_bg; color: $primary_disabled_text; }
 QPushButton#Ghost {
   background: $btn_bg; color: $btn_text; border: 1px solid $btn_border;
   border-radius: 8px; padding: 9px 18px;
 }
 QPushButton#Ghost:hover { background: $btn_hover; }
+QPushButton#Ghost:pressed { background: $btn_pressed; border-color: $btn_pressed_border; }
+QPushButton#Ghost:focus { border-color: $accent; }
 QPushButton#Ghost:disabled { color: $primary_disabled_text; }
 QPushButton#RunPrimary {
-  background: $primary_bg; color: $primary_text; border: none; border-radius: 7px;
-  padding: 4px 12px; font-size: 13px; font-weight: 600;
+  background: $primary_bg; color: $primary_text; border: 1px solid transparent;
+  border-radius: 7px; padding: 4px 12px; font-size: 13px; font-weight: 600;
 }
 QPushButton#RunPrimary:hover { background: $primary_hover; }
+QPushButton#RunPrimary:pressed { background: $primary_pressed; }
+QPushButton#RunPrimary:focus { border-color: $accent; }
 QPushButton#RunPrimary:disabled { background: $primary_disabled_bg; color: $primary_disabled_text; }
 QPushButton#RunGhost {
   background: $btn_bg; color: $btn_text; border: 1px solid $btn_border;
   border-radius: 7px; padding: 4px 12px; font-size: 13px;
 }
 QPushButton#RunGhost:hover { background: $btn_hover; }
+QPushButton#RunGhost:pressed { background: $btn_pressed; border-color: $btn_pressed_border; }
+QPushButton#RunGhost:focus { border-color: $accent; }
 QPushButton#RunGhost:disabled { color: $primary_disabled_text; }
 
 QComboBox, QSpinBox, QDoubleSpinBox, QLineEdit {
@@ -749,6 +767,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.cfg = config.load()
         self.worker = None
+        self._launch_state = "idle"
 
         self.setWindowTitle(f"{APP_NAME}  v{VERSION}")
         self.setWindowIcon(app_icon())
@@ -2243,6 +2262,21 @@ class MainWindow(QMainWindow):
         head = "无头" if self.sw_headless.isChecked() else "有窗口"
         self.lbl_run_cfg.setText(f"{win} · {sound} · {head}")
 
+    def _set_launch_button(self, state):
+        """启动按钮三态：idle=可启动 / starting=等窗口 / running=已连上（灰掉显示游戏中）"""
+        self._launch_state = state
+        if not hasattr(self, "btn_launch"):
+            return
+        if state == "running":
+            self.btn_launch.setEnabled(False)
+            self.btn_launch.setText("游戏中")
+        elif state == "starting":
+            self.btn_launch.setEnabled(False)
+            self.btn_launch.setText("启动中")
+        else:
+            self.btn_launch.setEnabled(True)
+            self.btn_launch.setText("启动")
+
     def _refresh_conn(self):
         """
         连接状态轮询：探测放到后台线程，UI 线程完全不被阻塞。
@@ -2263,10 +2297,14 @@ class MainWindow(QMainWindow):
         self._conn_state = ok
         if ok:
             self.lbl_conn.setText("● 已连接")
-            self.lbl_conn.setStyleSheet("color:#5fbf7f; font-size:13.5px;")
+            self.lbl_conn.setStyleSheet("color:#5fbf7f; font-size:13px;")
+            self._set_launch_button("running")
         else:
             self.lbl_conn.setText("○ 未检测到")
-            self.lbl_conn.setStyleSheet("color:#7c828d; font-size:13.5px;")
+            self.lbl_conn.setStyleSheet("color:#7c828d; font-size:13px;")
+            # 启动中不要被一次探测失败改回「启动」；等轮询超时自己恢复
+            if getattr(self, "_launch_state", "idle") != "starting":
+                self._set_launch_button("idle")
 
     def append_log(self, text: str):
         self.txt_log.appendPlainText(text)
@@ -2397,7 +2435,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("设置已保存", 3000)
 
     def open_game(self):
-        from gamebot import chrome_args, find_chrome, profile_for
+        from gamebot import chrome_args, clean_session_restore, find_chrome, profile_for
         _browser = str(self.cb_browser.currentData() or "edge")
         _custom = self._browser_path
         exe = find_chrome(_browser, _custom)
@@ -2414,6 +2452,7 @@ class MainWindow(QMainWindow):
             return
         key, w_, h_, maximized = self._preset()
         profile = profile_for(_browser)
+        clean_session_restore(profile)   # 别让旧 profile 的会话恢复出多余标签页
         # 启动参数只有 gamebot.chrome_args 一份，避免两边不一致
         args = chrome_args(
             gpu_mode=self.cb_gpu.currentData(),
@@ -2439,8 +2478,7 @@ class MainWindow(QMainWindow):
         # 不能立刻说成功：等调试端口真的起来
         self.append_log(f">>> 正在启动游戏窗口（{key}"
                         f"{'，静音' if not self._sound_effective() else ''}）")
-        self.btn_launch.setEnabled(False)
-        self.btn_launch.setText("启动中")
+        self._set_launch_button("starting")
         self._launch_deadline = time.time() + 45
         self._poll_launch()
 
@@ -2468,8 +2506,7 @@ class MainWindow(QMainWindow):
     def _poll_launch(self):
         """轮询等待浏览器调试端口就绪"""
         if cdp_alive():
-            self.btn_launch.setEnabled(True)
-            self.btn_launch.setText("启动")
+            self._set_launch_button("running")
             self.append_log(">>> 游戏窗口已就绪")
             self.statusBar().showMessage("游戏窗口已启动", 5000)
             self._refresh_conn()
@@ -2477,8 +2514,7 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(7000, self._auto_login_bg)
             return
         if time.time() > getattr(self, "_launch_deadline", 0):
-            self.btn_launch.setEnabled(True)
-            self.btn_launch.setText("启动")
+            self._set_launch_button("idle")
             self.append_log("!!! 浏览器没有起来（调试端口未就绪）")
             detail = ""
             try:

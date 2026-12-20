@@ -169,9 +169,12 @@ class ChipSpinBox(QSpinBox):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setContextMenuPolicy(Qt.NoContextMenu)
+        # 整个数字框都显示文本输入光标，别露出旁边计划块的拖动小手
+        self.setCursor(Qt.IBeamCursor)
         le = self.lineEdit()
         if le is not None:
             le.setContextMenuPolicy(Qt.NoContextMenu)
+            le.setCursor(Qt.IBeamCursor)
 
     def focusInEvent(self, e):
         super().focusInEvent(e)
