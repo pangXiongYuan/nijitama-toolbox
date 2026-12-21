@@ -529,6 +529,10 @@ Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" |
 
 **当前**：版本 **1.13.3**，**已打包、已发版**。
 tag `v1.13.3`，Release 上两个 zip 都在；线上最新就是这版。
+- 发布提交 / tag / 当时远端 main：`1e4f80bb876b4ab47d990660a5d608a81892874e`（2026-12-21 01:45 发布）
+- Release：https://github.com/pangXiongYuan/nijitama-toolbox/releases/tag/v1.13.3
+- 两个 zip 上传后用 GitHub API 的 sha256 digest 核对过，和本地产物一致；本机直连 github.com 下载 Release 文件会被 reset，是网络问题，不是资源坏了
+- 改文档前的备份在 `data/doc_backup_202612210141/`
 
 **1.13.3 改了什么**（细节见 CHANGELOG）
 
@@ -588,6 +592,10 @@ exe 单独约 5.78 MB。两个 zip 由 `make_release_zip.py` 生成，别再手�
 所以代码和文档改走 GitHub API 推（blobs → trees → commits → PATCH ref），
 tag 和 Release 也在 API 里建，两个 zip 用 curl 传（update 5 秒、full 13 秒）。
 下次发版按这个来，别在 `git push` 上耗时间。
+
+**这次发版（1.13.3）的流程记录**：blobs → tree（base_tree 用当时远端 main 的 tree）→ commit → PATCH main → 建轻量 tag → 建 draft Release → 传两个 zip → PATCH draft=false；共推了 10 个文件（app.py / gamebot.py / updater.py / version.py / CHANGELOG.md / README.md / PROGRESS.md / 功能说明.md / docs/功能说明.md / docs/使用说明.txt）。
+
+**本地 git 没同步**：本地 HEAD 还停在 `54e9aa4`（1.13.2），远端 1.13.2 的提交是 `40dc7516...`，两边有几个文件的 blob 不一样（如 CHANGELOG.md、`assets/weekday_pool.json`、`nijitama-toolbox.spec`），但工作区内容已经和远端一致。**下次发版别拿本地 HEAD 当基准，先用 API 读远端 main 的 commit/tree。** 本地 `git status` 里那 10 个 M 是这次已经通过 API 推上去的改动，不是没提交的活。
 
 **发版通道备忘（这台机器专用）**：
 - `api.github.com` → `--resolve ...:140.82.112.6` 可用
@@ -665,6 +673,7 @@ tag 和 Release 也在 API 里建，两个 zip 用 curl 传（update 5 秒、ful
 1. 界面已经换成 Fluent 风格，左侧导航 + 主题切换（`ui_theme`）；后续小改按实际使用再调
 2. 待办见第十节，用户没提就别开工
 3. 发版走 GitHub API（`git push` 连不上）；tag 用 `v1.13.x`
+4. 当前线上最新是 v1.13.3，没有做了一半的功能；未跟踪的 `PROGRESS.md.bak-20261221-0125`、`ui_samples/`、两个「看…样品.bat」不要提交/打包
 
 **验证手段提醒**：`gamebot` 的 `tap_button()` 是唯一能把弹窗按钮按下去的方式（触摸回调），
 坐标点击在入浴/确认框界面不生效；确认框在 `Canvas/Confirm`，不在 `Canvas/UI`。
