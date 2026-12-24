@@ -4,15 +4,6 @@ updater.py —— 检查更新 + 一键更新
 
 只对打包版（PyInstaller onedir）生效；源码版直接跳过，免得把 pythonw 换掉。
 
-流程：
-  检查  GitHub releases/latest 拿 tag_name（requests 直连 → curl --resolve → 放弃）
-  下载  update.zip（只含 exe + docs，约 3.5 MB；直连失败自动走镜像）
-  替换  解压到 <安装目录>/_update，写 _apply_update.bat，启动它之后主程序退出
-        bat 等进程退出 → 备份旧 exe → xcopy 覆盖 → 重启；失败就把 .bak 还原回去
-
-说明文档（docs/使用说明.txt、功能说明.md）也打进 update.zip：app.load_doc()
-的查找顺序是「程序目录 → 程序目录/docs → 内置资源」，所以覆盖到 exe 旁边的
-docs/ 就会优先于 _internal 里的那份，不用碰 _internal。
 """
 import json
 import os
@@ -34,22 +25,69 @@ _DETACHED = 0x00000008             # DETACHED_PROCESS
 if os.name != "nt":
     _NO_WINDOW = _DETACHED = 0
 
-BAT = r"""@echo off
-chcp 65001 >nul
-set "DEST=%~dp0"
-set "SRC=%~dp0_update"
-ping 127.0.0.1 -n 4 >nul
-copy /y "%DEST%nijitama-toolbox.exe" "%DEST%nijitama-toolbox.exe.bak" >nul 2>&1
-xcopy /s /e /i /y "%SRC%\*" "%DEST%" >nul
-if errorlevel 1 goto fail
-start "" "%DEST%nijitama-toolbox.exe"
-rd /s /q "%SRC%" >nul 2>&1
-del "%~f0" >nul 2>&1
-exit /b 0
-:fail
-copy /y "%DEST%nijitama-toolbox.exe.bak" "%DEST%nijitama-toolbox.exe" >nul 2>&1
-start "" "%DEST%nijitama-toolbox.exe"
-exit /b 1
+EXE = 'nijitama-toolbox.exe'
+# 独立进程等旧版退出。仅移动三个程序项；未完成恢复时保留备份。
+APPLY = r"""
+$ErrorActionPreference = 'Stop'
+$base = (Get-Location).Path
+$jobDir = Join-Path $base $env:NIJI_JOB
+$old = Join-Path $jobDir 'old'
+$new = Join-Path $jobDir 'new'
+$exe = Join-Path $base 'nijitama-toolbox.exe'
+$parentApp = Get-Process -Id $env:NIJI_PARENT -ErrorAction SilentlyContinue
+function Notify-Update($message) {
+    try { Add-Content -LiteralPath (Join-Path $base 'update-error.log') -Value $message -Encoding UTF8 } catch {}
+    try { [void](New-Object -ComObject WScript.Shell).Popup($message, 20, '工具箱更新', 48) } catch {}
+}
+if ($parentApp -and !$parentApp.WaitForExit(120000)) {
+    Notify-Update '旧版仍在运行，尚未替换文件。请完全退出工具箱后重试。'
+    exit 2
+}
+$child = $null
+$restore = @()
+$installed = @()
+try {
+    foreach ($item in @('nijitama-toolbox.exe','_internal','docs')) {
+        $dest = Join-Path $base $item
+        if (Test-Path -LiteralPath $dest) {
+            Move-Item -LiteralPath $dest -Destination $old
+            $restore += $item
+        }
+        Move-Item -LiteralPath (Join-Path $new $item) -Destination $base
+        $installed += $item
+    }
+    $child = Start-Process -FilePath $exe -WorkingDirectory $base -PassThru
+    for ($i=0; $i -lt 240; $i++) {
+        if (Test-Path -LiteralPath (Join-Path $jobDir 'ready')) {break}
+        if ($child.WaitForExit(250)) {throw 'Startup failed'}
+    }
+    $ready = Join-Path $jobDir 'ready'
+    if (!(Test-Path -LiteralPath $ready)) {
+        Notify-Update "新版启动超过一分钟。若一直无响应，请关闭新版，退出后会尝试恢复旧版。旧版备份：$old"
+        while (!(Test-Path -LiteralPath $ready)) {
+            if ($child.WaitForExit(1000)) {break}
+        }
+        if (!(Test-Path -LiteralPath $ready)) {throw '新版未完成启动就退出了。'}
+    }
+} catch {
+    $reason = $_.Exception.Message
+    if ($child -and !$child.HasExited) {
+        Notify-Update "新版仍在运行，已保留备份：$old。请先退出工具箱再手动恢复。$reason"
+        exit 3
+    }
+    try {
+        foreach ($item in $installed) {Move-Item -LiteralPath (Join-Path $base $item) -Destination $new}
+        foreach ($item in $restore) {Move-Item -LiteralPath (Join-Path $old $item) -Destination $base}
+    } catch {
+        Notify-Update "恢复未完成。请关闭工具箱，保留现有文件，并从 $old 恢复剩余备份。$reason $_"
+        exit 4
+    }
+    $env:NIJI_JOB = $null
+    Notify-Update "更新失败，已恢复旧版。$reason"
+    Start-Process -FilePath $exe -WorkingDirectory $base
+    exit 1
+}
+Remove-Item -LiteralPath $jobDir -Recurse -Force
 """
 
 
@@ -92,7 +130,7 @@ def fetch_latest(timeout=5):
     """
     查最新版。返回 dict：
       {"version": "1.9.11", "notes": "...", "have_update": bool,
-       "update_url": ..., "full_url": ...}
+       "update_url": ..., "size": ...}
     连不上就返回 None（调用方静默跳过）。
     """
     data = None
@@ -117,21 +155,19 @@ def fetch_latest(timeout=5):
         "notes": str(data.get("body") or ""),
         "have_update": ver_tuple(tag) > ver_tuple(current_version()),
         "update_url": None,
-        "full_url": None,
+        'size': 0,
     }
-    for a in data.get("assets") or []:
-        name = str(a.get("name") or "").lower()
-        url = a.get("browser_download_url")
-        if not url:
-            continue
-        if name.endswith("update.zip"):
-            info["update_url"] = url
-        elif name.endswith("full.zip"):
-            info["full_url"] = url
+    if not re.fullmatch(r'[0-9]+[.][0-9]+[.][0-9]+', tag):
+        return None
+    for suffix in ('', '-full', '-update'):
+        for a in data.get('assets') or []:
+            if a.get('name') == f'nijitama-toolbox-v{tag}{suffix}.zip' and a.get('browser_download_url'):
+                info.update(update_url=a['browser_download_url'], size=int(a.get('size') or 0), digest=a.get('digest'))
+                return info
     return info
 
 
-def download(url, dst, timeout=60, progress=None, status=None):
+def download(url, dst, timeout=60, progress=None, status=None, info=None, cancel=None):
     """
     下载到 dst，直连失败自动走镜像。返回 (ok, msg)。
 
@@ -141,8 +177,15 @@ def download(url, dst, timeout=60, progress=None, status=None):
     dst = Path(dst)
     dst.parent.mkdir(parents=True, exist_ok=True)
     last = ""
-    urls = (url,) + tuple(m + url for m in MIRRORS)
+    import hashlib
+    info = info or {}
+    digest = info.get('digest')
+    urls = (url,)
+    if digest and digest.startswith('sha256:'):
+        urls += tuple(m + url for m in MIRRORS)
     for idx, u in enumerate(urls):
+        if cancel and cancel.is_set():
+            return False, '已取消'
         if status is not None:
             try:
                 status("正在连接更新服务器…" if idx == 0
@@ -161,10 +204,15 @@ def download(url, dst, timeout=60, progress=None, status=None):
                     total = int(r.headers.get("content-length") or 0)
                 except Exception:
                     total = 0
+                total = info.get('size') or total
+                checksum = hashlib.sha256()
                 got = 0
                 with open(tmp, "wb") as f:
                     for chunk in r.iter_content(65536):
                         if chunk:
+                            if cancel and cancel.is_set():
+                                return False, '已取消'
+                            checksum.update(chunk)
                             f.write(chunk)
                             got += len(chunk)
                             if progress is not None:
@@ -173,6 +221,9 @@ def download(url, dst, timeout=60, progress=None, status=None):
                                 except Exception:
                                     pass
                 size = tmp.stat().st_size
+                if (total and size != total) or (digest and digest != 'sha256:' + checksum.hexdigest()):
+                    last = '更新包校验失败'
+                    continue
                 if size < 1024:
                     tmp.unlink(missing_ok=True)
                     last = "下载内容太小（%d 字节）" % size
@@ -184,42 +235,72 @@ def download(url, dst, timeout=60, progress=None, status=None):
     return False, last or "下载失败"
 
 
-def install_update(zip_path):
-    """
-    解压 + 写 bat + 启动 bat。调用方拿到 True 后要立刻退出主程序。
-    返回 (ok, msg)
-    """
+def unpack(package, target, version):
+    with zipfile.ZipFile(package) as z:
+        prefix = '' if EXE in z.namelist() else 'nijitama-toolbox/'
+        if z.read(prefix + 'docs/release-version.txt').decode().strip() != version:
+            raise ValueError('更新包版本不匹配')
+        for entry in z.infolist():
+            name = entry.filename.removeprefix(prefix)
+            if not entry.filename.startswith(prefix) or entry.is_dir():
+                continue
+            if name != EXE and not name.startswith(('_internal/', 'docs/')):
+                raise ValueError('包内包含非程序文件')
+            if any(not part or os.path.isreserved(part) or part in ('.', '..') or chr(92) in part for part in name.split('/')):
+                raise ValueError('无效路径')
+            path = target / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with z.open(entry) as src, path.open('xb') as dst:
+                shutil.copyfileobj(src, dst)
+    for name in (EXE, 'docs/使用说明.txt', 'docs/功能说明.md', 'docs/CHANGELOG.md'):
+        if not (target / name).stat().st_size:
+            raise ValueError('程序文件为空')
+    if not any((target / '_internal').glob('python3*.dll')):
+        raise ValueError('缺少运行库')
+
+
+def install_update(zip_path, info):
+    import tempfile
     if not is_frozen():
-        return False, "源码版不自动更新"
+        return False, '源码版不自动更新'
     base = Path(sys.executable).resolve().parent
-    stage = base / "_update"
-    shutil.rmtree(stage, ignore_errors=True)
-    stage.mkdir(parents=True, exist_ok=True)
+    job = Path(tempfile.mkdtemp(prefix='_upgrade_', dir=base))
     try:
-        with zipfile.ZipFile(zip_path) as z:
-            z.extractall(stage)
+        (job / 'old').mkdir()
+        unpack(zip_path, job / 'new', info['version'])
+        (job / 'new/docs/release-notes.txt').write_text(info['notes'], encoding='utf8')
+        shell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+        subprocess.Popen([str(shell), '-NoProfile', '-NonInteractive', '-Command', APPLY], cwd=base,
+                         env=dict(os.environ, NIJI_JOB=job.name, NIJI_PARENT=str(os.getpid()),
+                                  PYINSTALLER_RESET_ENVIRONMENT='1'), creationflags=_NO_WINDOW)
+        return True, ''
     except Exception as e:
-        shutil.rmtree(stage, ignore_errors=True)
-        return False, "解压失败：%s" % e
-    # exe 可能在压缩包根目录，也可能被套了一层文件夹（打 zip 时手滑点进目录）
-    exes = sorted(stage.rglob("nijitama-toolbox.exe")) or sorted(stage.rglob("*.exe"))
-    if not exes:
-        shutil.rmtree(stage, ignore_errors=True)
-        return False, "更新包里没有 exe"
-    exe = exes[0]
-    if exe.parent != stage:
-        src_dir = exe.parent
-        for p in list(src_dir.iterdir()):
-            shutil.move(str(p), str(stage / p.name))
-        shutil.rmtree(src_dir, ignore_errors=True)
-    bat = base / "_apply_update.bat"
-    try:
-        bat.write_text(BAT, encoding="utf-8")
-        subprocess.Popen(["cmd", "/c", str(bat)], cwd=str(base),
-                         creationflags=_DETACHED | _NO_WINDOW, close_fds=True)
-    except Exception as e:
-        return False, "启动更新脚本失败：%s" % e
-    return True, ""
+        shutil.rmtree(job, ignore_errors=True)
+        return False, '准备更新失败：' + str(e)
+
+
+def format_notes(notes, history, version, updated=False):
+    headers = list(re.finditer(r'(?m)^##[ \t]+[vV]?(\d+\.\d+\.\d+)(?=\s|$).*$', history))
+    current = notes.strip()
+    older = []
+    for i, header in enumerate(headers):
+        end = headers[i + 1].start() if i + 1 < len(headers) else len(history)
+        body = history[header.end():end].strip().removesuffix('---').strip()
+        if header[1] == version:
+            current = current or body
+        elif not updated:
+            older.append(header[0][3:] + '\n' + body)
+    return '\n\n'.join([current or '暂无更新说明', *older])
+
+
+def confirm_start():
+    job = os.environ.pop('NIJI_JOB', '')
+    if is_frozen() and re.fullmatch('_upgrade_[a-z0-9_]+', job):
+        marker = Path(sys.executable).resolve().parent / job / 'ready'
+        if marker.parent.is_dir():
+            marker.touch()
+            return True
+    return False
 
 
 def cleanup_leftovers():
@@ -229,10 +310,6 @@ def cleanup_leftovers():
             return
         base = Path(sys.executable).resolve().parent
         shutil.rmtree(base / "_update", ignore_errors=True)
-        for p in base.glob("nijitama-toolbox.exe.bak"):
-            try:
-                p.unlink()
-            except Exception:
-                pass
+        # 旧版覆盖升级留下的备份可能是唯一的恢复副本。
     except Exception:
         pass

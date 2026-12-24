@@ -203,7 +203,11 @@ def record(stages, day=None):
         exact = sum(1 for c in stages if match(c)[2])
         now = time.strftime("%Y-%m-%dT%H:%M:%S")
         old = hist.get(day) or {}
-        changed = _sig(old.get("stages")) != _sig(stages)
+        old_stages = old.get("stages") or []
+        # 第一次记下这一天不算「和上次记录不同」——以前拿空列表去比，
+        # 每天头一次留档都会误报一句和上次不同。
+        first = not old_stages
+        changed = (not first) and (_sig(old_stages) != _sig(stages))
 
         entry = {
             "first_seen": old.get("first_seen") or now,
@@ -215,7 +219,7 @@ def record(stages, day=None):
             "exact": exact,
             "unmatched": total - exact,
             "reads": int(old.get("reads") or 0) + 1,
-            "changed_at": now if changed else old.get("changed_at"),
+            "changed_at": now if (first or changed) else old.get("changed_at"),
             "stages": stages,
         }
         # 同一天列表变过（活动切换 / 热更）：旧的那份留个痕，最多留 5 份

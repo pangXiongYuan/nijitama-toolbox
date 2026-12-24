@@ -1,5 +1,9 @@
 # にじたま 工具箱（nijitama-toolbox）
 
+1.14.0｜工具箱换了新版界面。新装和升级都下载同一个完整包，更新时会一起更换运行库。下载前能看到本版改动，之后也能在设置里回看公告。
+
+从 1.13.3 或更早版本升级，建议先退出工具箱，把完整包解压到空目录，再复制原有的 data、profile、profile-edge、profile-other、steps 和自建目录。保留旧目录，不要只换主程序。
+
 自动刷《にじたま》（魂これ / tamacolle / 地魂男儿）副本的 Windows 桌面工具。
 Python + PySide6 做界面，Playwright 通过 CDP 驱动真实 Chrome 操作游戏。
 

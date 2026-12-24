@@ -295,12 +295,24 @@ window.__gt = {
     try { n.emit('click', btn); called.push('emit'); } catch (e) {}
     return { ok: true, called };
   },
+  // 卡片算不算「这个页面上看得见」：游戏把选关的几页横着排在同一个 StageSelect 里，
+  // 退回入口菜单后，曜日列表那一页只是被挪到屏幕右边（位置 x≈2000），节点仍然
+  // activeInHierarchy，旧判断会把屏幕外的缓存卡片当成当前界面。
+  // 屏幕坐标落在游戏可见矩形内横向范围，才算当前页的卡片；纵向不管，
+  // 列表上下没露出来的卡片还要靠滚动收集。
+  onScreenX(c) {
+    if (!c || !c.activeInHierarchy) return false;
+    try {
+      const xy = this.xyOfNode(c), vr = this.viewportRect();
+      return xy[0] >= vr[0] - 2 && xy[0] <= vr[2] + 2;
+    } catch (e) { return false; }
+  },
   cards() {
     const base = this.byPath('scene/Canvas/UI/StageSelect/scrollView/view/content');
     if (!base) return [];
     const out = [];
     for (const c of base.children) {
-      if (!c.activeInHierarchy) continue;
+      if (!this.onScreenX(c)) continue;
       const texts = [];
       const walk = (n) => {
         try { const l = n.getComponent(cc.Label); if (l && l.string) texts.push(l.string); } catch (e) {}
@@ -430,7 +442,7 @@ window.__gt = {
     if (!base || !base.children) return [];
     const out = [];
     for (const c of base.children) {
-      if (!c.activeInHierarchy) continue;
+      if (!this.onScreenX(c)) continue;
       const texts = [];
       const walk = (n) => {
         try { const l = n.getComponent(cc.Label); if (l && l.string) texts.push(l.string); } catch (e) {}
@@ -485,7 +497,7 @@ window.__gt = {
     if (!base) return null;
     let fallback = null;
     for (const c of base.children) {
-      if (!c.activeInHierarchy) continue;
+      if (!this.onScreenX(c)) continue;
       const texts = [];
       const w = (n) => {
         try { const l = n.getComponent(cc.Label); if (l && l.string) texts.push(l.string); } catch (e) {}
@@ -543,7 +555,8 @@ window.__gt = {
     const base = this.byPath('scene/Canvas/UI/StageSelect/scrollView/view/content');
     if (!base) return false;
     for (const c of base.children) {
-      if (!c.activeInHierarchy) continue;   // 退回菜单后旧卡片还在，但都是 inactive
+      // 退回入口菜单后旧卡片还在（inactive，或者整页被挪到屏幕外），只认当前可见页里的
+      if (!this.onScreenX(c)) continue;
       const texts = [];
       const w = (n) => {
         try { const l = n.getComponent(cc.Label); if (l && l.string) texts.push(l.string); } catch (e) {}
@@ -582,7 +595,7 @@ window.__gt = {
     const base = this.byPath('scene/Canvas/UI/StageSelect/scrollView/view/content');
     if (!base) return null;
     for (const c of base.children) {
-      if (!c.activeInHierarchy) continue;
+      if (!this.onScreenX(c)) continue;
       const texts = [];
       const walk = (n) => {
         try { const l = n.getComponent(cc.Label); if (l && l.string) texts.push(l.string); } catch (e) {}
@@ -600,7 +613,7 @@ window.__gt = {
     const base = this.byPath('scene/Canvas/UI/StageSelect/scrollView/view/content');
     if (!base) return null;
     for (const c of base.children) {
-      if (!c.activeInHierarchy) continue;
+      if (!this.onScreenX(c)) continue;
       const texts = [];
       const walk = (n) => {
         try { const l = n.getComponent(cc.Label); if (l && l.string) texts.push(l.string); } catch (e) {}
@@ -2443,10 +2456,15 @@ class Game:
             self.swipe_list(-150 if y > mid else 150, rect)
         return None
 
-    def scroll_list_top(self):
-        """把关卡列表滚回顶部"""
+    def scroll_list_top(self, timeout=4.0):
+        """把关卡列表滚回顶部，并等它真的到顶再返回。
+
+        回顶是带惯性的：原来只发了 scrollToTop 就返回，调用方等 600ms 就读，
+        游戏慢的时候还停在底部，收集被「已到底」提前结束（曜日列表只读到 5 关，
+        最上面那关漏掉）。现在轮询 content.y，回到 0 附近才算完。
+        """
         try:
-            return bool(self.js("""() => {
+            ok = bool(self.js("""() => {
               const n = __gt.byPath('scene/Canvas/UI/StageSelect/scrollView');
               if (!n) return false;
               const sv = n.getComponent(cc.ScrollView);
@@ -2455,6 +2473,15 @@ class Game:
             }"""))
         except Exception:
             return False
+        if not ok:
+            return False
+        t0 = time.time()
+        while time.time() - t0 < timeout:
+            y = self.list_offset()
+            if y is not None and abs(float(y)) <= 1.5:
+                return True
+            self.page.wait_for_timeout(120)
+        return False
 
     def is_list_at_bottom(self):
         """
@@ -2535,18 +2562,28 @@ class Game:
 
     def weekday_cards(self):
         """
-        只挑出真正的曜日任務关卡（滚动收集全部）。
+        只挑出真正的曜日任務关卡。
 
         命名每天不一样：「木曜任務」「金曜出張任務」「金曜密着取材」都有，
         所以只要求副标题含「X曜」即可；剧情关的副标题是「クリア条件」，排除。
+
+        曜日一天最多六七张卡（含剧情），回到顶部后全部节点都已经实例化，
+        直接读当前这一页就够，不用再拖着鼠标上下扫——扫一轮要等惯性，
+        慢的时候要十几秒，而且列表只有一屏时根本扫不出新卡。
         """
         out = []
         try:
+            self.scroll_list_top()
+            self.page.wait_for_timeout(300)
+            raw = self.card_list()
+            if not raw:
+                raw = self.collect_all_cards()
             # 序号按「全列表位置」记，和 click_card_smart 里的 cands 下标同一套，
             # 否则两边一个过滤剧情关、一个不过滤，序号会错位
-            for i, c in enumerate(self.collect_all_cards()):
-                title = str(c.get("title", ""))
-                sub = str(c.get("sub", ""))
+            for i, c in enumerate(raw):
+                texts = [str(t) for t in (c.get("texts") or [])]
+                title = str(c.get("title") or (texts[0] if texts else ""))
+                sub = str(c.get("sub") or (texts[1] if len(texts) > 1 else ""))
                 if "クリア条件" in sub:
                     continue
                 if self.WEEKDAY_RE.search(sub):
@@ -3518,6 +3555,95 @@ def clean_session_restore(profile_dir):
                 pass
 
 
+def find_profile_browsers(profile_dir):
+    """列出正在使用这个用户目录的浏览器主进程：[(pid, 进程名, 命令行)]。
+
+    只认 Edge / Chrome，只看主进程（--type= 的子进程跳过）。
+    非 Windows 或查询失败时返回空列表，调用方当作「没找到」处理。
+    """
+    if os.name != "nt":
+        return []
+    import subprocess
+
+    target = os.path.normcase(os.path.abspath(str(profile_dir))).rstrip("\\/")
+    ps = (
+        "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; "
+        "Get-CimInstance Win32_Process -Filter \"Name='msedge.exe' OR Name='chrome.exe'\" "
+        "| ForEach-Object { [string]$_.ProcessId + [char]9 + $_.Name + [char]9 + $_.CommandLine }"
+    )
+    try:
+        out = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
+            capture_output=True, timeout=10, creationflags=0x08000000,
+        ).stdout.decode("utf-8", "replace")
+    except Exception:
+        return []
+    found = []
+    for line in out.splitlines():
+        parts = line.split("\t", 2)
+        if len(parts) != 3 or not parts[0].strip().isdigit():
+            continue
+        pid, name, cmd = int(parts[0]), parts[1].strip(), parts[2]
+        if not cmd or "--type=" in cmd:
+            continue
+        m = re.search(r'--user-data-dir=(?:"([^"]+)"|(\S+))', cmd)
+        if not m:
+            continue
+        used = (m.group(1) or m.group(2) or "").strip('"')
+        try:
+            used = os.path.normcase(os.path.abspath(used)).rstrip("\\/")
+        except Exception:
+            continue
+        if used == target:
+            found.append((pid, name, cmd))
+    return found
+
+
+def close_stale_profile_browsers(profile_dir, port=9222):
+    """启动前清掉占着本程序专用目录、却没开调试端口的旧浏览器进程。
+
+    Edge / Chrome 是单实例的：同一个 --user-data-dir 已经有进程在跑时，
+    再启动一次只会把网址交给旧进程，新命令里的 --remote-debugging-port 不生效。
+    旧进程要是没带调试端口（例如被 Edge 自己留在后台的进程），游戏窗口照样能出来，
+    但工具箱永远连不上。调试端口本来就不通时，把这个专用目录上的旧进程关掉再启动。
+
+    返回被关掉的进程列表 [(pid, 进程名)]；端口有人在听就什么都不动。
+    """
+    import socket as _s
+    import subprocess
+
+    sk = _s.socket()
+    sk.settimeout(0.3)
+    try:
+        if sk.connect_ex(("127.0.0.1", int(port))) == 0:
+            return []
+    except Exception:
+        pass
+    finally:
+        sk.close()
+
+    procs = find_profile_browsers(profile_dir)
+    if not procs:
+        return []
+    closed = []
+    for pid, name, _cmd in procs:
+        try:
+            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"],
+                           capture_output=True, timeout=10,
+                           creationflags=0x08000000)
+            closed.append((pid, name))
+        except Exception:
+            pass
+    # 等进程真的退掉、profile 目录的锁松开，再让调用方启动浏览器
+    deadline = time.time() + 4
+    while time.time() < deadline:
+        alive = {pid for pid, _n, _c in find_profile_browsers(profile_dir)}
+        if not any(pid in alive for pid, _n in closed):
+            break
+        time.sleep(0.3)
+    return closed
+
+
 def chrome_args(gpu_mode="auto", width=1024, height=600, maximized=False,
                 headless=False, mute=False, profile=None, port=9222):
     """
@@ -3584,6 +3710,12 @@ def spawn_chrome(profile_dir=None, port=9222, width=1024, height=600,
         raise RuntimeError("找不到浏览器：检查设置里的「浏览器」，或改回「自动」")
 
     profile_dir = str(profile_dir or profile_for(browser))
+    # 同目录的旧浏览器进程没开调试端口的话，新启动会被它接管、端口永远起不来
+    try:
+        close_stale_profile_browsers(profile_dir, port)
+        time.sleep(0.3)
+    except Exception:
+        pass
     clean_session_restore(profile_dir)
     args = [exe] + chrome_args(
         gpu_mode=gpu_mode, width=width, height=height, maximized=maximized,

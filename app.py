@@ -21,13 +21,24 @@ from PySide6.QtGui import (QColor, QDesktopServices, QFont, QIcon, QLinearGradie
                            QPainter, QPainterPath, QPixmap, QTextCursor)
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFrame,
+    QApplication, QCheckBox, QDialog, QFileDialog, QFrame,
     QHBoxLayout, QAbstractItemView, QAbstractSpinBox, QGridLayout, QHeaderView, QLabel,
-    QLineEdit, QListWidget, QListWidgetItem,
-    QMainWindow, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSpinBox,
-    QStackedWidget, QTableWidget, QTableWidgetItem, QTabWidget, QTextBrowser,
+    QListWidget, QListWidgetItem, QScrollArea,
+    QStackedWidget, QStatusBar, QTableWidget, QTableWidgetItem, QTabWidget, QTextBrowser,
     QVBoxLayout, QWidget,
 )
+
+# Fluent 组件。输入类沿用原来的变量名，页面里的读写、信号槽不用改；
+# 按钮、对话框这些外观差异大的在下面对应位置逐个换成了 Fluent 版本。
+from qfluentwidgets import (
+    BodyLabel, CaptionLabel, CardWidget, CheckBox, FluentIcon,
+    FluentWindow, InfoBar, InfoBarPosition, LineEdit, MessageBoxBase, Pivot,
+    PlainTextEdit, PrimaryPushButton, ProgressBar, PushButton,
+    SubtitleLabel, Theme, setTheme, setThemeColor,
+)
+QLineEdit = LineEdit
+QProgressBar = ProgressBar
+QPlainTextEdit = PlainTextEdit
 
 import account
 import config
@@ -40,7 +51,11 @@ from version import APP_NAME, VERSION
 
 HERE = paths.HERE
 from uiwidgets import (ASSETS, CDP_PORT, svg_pixmap, icon, ConnProbe, ToggleSwitch,
-                        CheckList, ChipSpinBox, PlanChip, Card, Accordion, Banner)
+                        CheckList, ChipSpinBox, PlanChip, Card, Accordion, Banner,
+                        DataComboBox, SpinBox, DoubleSpinBox)
+QComboBox = DataComboBox      # 兼容老代码 addItem(文字, 数据) 的写法
+QDoubleSpinBox = DoubleSpinBox   # 带 PySide6 6.12 输入框布局修正的 Fluent 数值框
+QSpinBox = SpinBox
 
 GAME_URL = "https://nijitama.app/switchSession/tamacolle"
 
@@ -55,6 +70,28 @@ WINDOW_PRESETS = [
 
 # 浏览器自身的标题栏+地址栏大约占这么高（实测 92px）
 CHROME_UI_H = 92
+
+
+def _button(text: str, primary: bool = False):
+    """Fluent 按钮不接受构造时传文字，这里统一建好再 setText。"""
+    b = PrimaryPushButton() if primary else PushButton()
+    b.setText(text)
+    return b
+
+
+# 三套界面风格沿用原来的配置值：深色 / 半透明（按深色处理）/ 浅色
+# 主题色与旧版一致，深色下是 #4cc2ff，浅色下是 #0067c0
+_FLUENT_ACCENTS = {"dark": "#4cc2ff", "glass": "#60cdff", "light": "#0067c0"}
+
+
+def apply_fluent_theme(key: str = "dark"):
+    """qfluentwidgets 全局主题 + 自定义主题色（必须在 QApplication 建好后调用）。"""
+    key = key if key in _FLUENT_ACCENTS else "dark"
+    try:
+        setTheme(Theme.LIGHT if key == "light" else Theme.DARK)
+        setThemeColor(_FLUENT_ACCENTS[key])
+    except Exception:
+        pass
 
 def game_day(offset_hours: int = 0) -> str:
     """
@@ -191,126 +228,40 @@ _light = {
 THEMES = {"dark": _dark, "glass": _glass, "light": _light}
 
 QSS_TEMPLATE = """
+/* 只保留自绘/专属控件的配色和尺寸。
+   按钮、下拉框、输入框、开关、进度条、弹窗已经交给 qfluentwidgets 自己绘制，
+   原来那批 QPushButton#Primary / QComboBox / QSpinBox / QProgressBar / QDialog 规则全部删掉，
+   免得全局样式表和 Fluent 组件抢同一块背景。 */
 * { font-family: "Microsoft YaHei UI", "Segoe UI"; }
 QWidget { color: $text; font-size: 14px; }
 QWidget#TabPage { background: transparent; }
-QMainWindow, QWidget#Root { background: transparent; }
-QFrame#WindowSurface {
-  background: $surface;
-  border: 1px solid $win_border;
-  border-radius: 14px;
-}
-QFrame#TitleBar { background: transparent; }
-QLabel#TitleText { color: $title; font-size: 13px; font-weight: 600; }
-QLabel#VersionText { color: $muted; font-size: 11px; }
-QPushButton#WinBtn {
-  background: transparent; border: none; border-radius: 6px; color: $text;
-  font-size: 14px; padding: 0px; min-width: 34px; max-width: 34px;
-  min-height: 28px; max-height: 28px;
-}
-QPushButton#WinBtn:hover { background: $win_hover; }
-QPushButton#WinBtn:pressed { background: $win_pressed; }
-QPushButton#WinClose {
-  background: transparent; border: none; border-radius: 6px; color: $text;
-  font-size: 14px; padding: 0px; min-width: 34px; max-width: 34px;
-  min-height: 28px; max-height: 28px;
-}
-QPushButton#WinClose:hover { background: #c42b1c; color: #ffffff; }
-QPushButton#WinClose:pressed { background: #9f2318; color: #ffffff; }
 
-QLabel#AppTitle { color: $title; font-size: 17px; font-weight: 600; padding: 4px 6px; }
-QLabel#AppVer { color: $muted; font-size: 13px; padding: 0px; }
-
-QFrame#SidePane {
-  background: $side_bg;
-  border-right: 1px solid $side_border;
-  border-bottom-left-radius: 13px;
-}
-QPushButton#NavItem {
-  text-align: left; border: none; border-radius: 7px; background: transparent;
-  color: $muted; padding: 9px 10px; font-size: 14px;
-}
-QPushButton#NavItem:hover { background: $nav_hover; color: $title; }
-QPushButton#NavItem:pressed { background: $nav_pressed; }
-QPushButton#NavItem:checked {
-  background: $nav_check; color: $title; font-weight: 600;
-  border-left: 3px solid $accent;
-}
-QLabel#SideFoot { color: $subtle; font-size: 11px; padding: 0px 4px; }
-QPushButton#SubTab {
-  text-align: center; border: none; border-radius: 7px; background: transparent;
-  color: $muted; padding: 6px 14px; font-size: 13.5px;
-}
-QPushButton#SubTab:hover { background: $nav_hover; color: $title; }
-QPushButton#SubTab:pressed { background: $nav_pressed; }
-QPushButton#SubTab:checked {
-  background: $nav_check; color: $title; font-weight: 600;
-  border-bottom: 2px solid $accent;
-}
-
-QFrame#Card {
-  background: $card_bg; border: 1px solid $card_border; border-radius: 10px;
-}
-QFrame#Card[clickable="true"]:hover { background: $card_hover; }
 QLabel#CardTitle { color: $card_title; font-size: 14px; font-weight: 600; }
 QLabel#CardSub { color: $muted; font-size: 12.5px; }
 QFrame#Banner { border-radius: 12px; }
 
-QPushButton#Primary {
-  background: $primary_bg; color: $primary_text; border: 1px solid transparent;
-  border-radius: 8px; padding: 10px 18px; font-size: 15px; font-weight: 600;
-}
-QPushButton#Primary:hover { background: $primary_hover; }
-QPushButton#Primary:pressed { background: $primary_pressed; }
-QPushButton#Primary:focus { border-color: $accent; }
-QPushButton#Primary:disabled { background: $primary_disabled_bg; color: $primary_disabled_text; }
-QPushButton#Ghost {
-  background: $btn_bg; color: $btn_text; border: 1px solid $btn_border;
-  border-radius: 8px; padding: 9px 18px;
-}
-QPushButton#Ghost:hover { background: $btn_hover; }
-QPushButton#Ghost:pressed { background: $btn_pressed; border-color: $btn_pressed_border; }
-QPushButton#Ghost:focus { border-color: $accent; }
-QPushButton#Ghost:disabled { color: $primary_disabled_text; }
-QPushButton#RunPrimary {
-  background: $primary_bg; color: $primary_text; border: 1px solid transparent;
-  border-radius: 7px; padding: 4px 12px; font-size: 13px; font-weight: 600;
-}
-QPushButton#RunPrimary:hover { background: $primary_hover; }
-QPushButton#RunPrimary:pressed { background: $primary_pressed; }
-QPushButton#RunPrimary:focus { border-color: $accent; }
-QPushButton#RunPrimary:disabled { background: $primary_disabled_bg; color: $primary_disabled_text; }
-QPushButton#RunGhost {
-  background: $btn_bg; color: $btn_text; border: 1px solid $btn_border;
-  border-radius: 7px; padding: 4px 12px; font-size: 13px;
-}
-QPushButton#RunGhost:hover { background: $btn_hover; }
-QPushButton#RunGhost:pressed { background: $btn_pressed; border-color: $btn_pressed_border; }
-QPushButton#RunGhost:focus { border-color: $accent; }
-QPushButton#RunGhost:disabled { color: $primary_disabled_text; }
+QLabel#State { color: $muted; font-size: 13px; padding: 2px; }
+QLabel#Hint { color: $muted; font-size: 12.5px; }
+QLabel#PageTitle { color: $title; font-size: 20px; font-weight: 600; }
+QLabel#PageSub { color: $muted; font-size: 12.5px; }
+QLabel#ChipNo { color: $chip_no; font-weight: 600; }
+QLabel#ChipName { color: $chip_name; }
 
-QComboBox, QSpinBox, QDoubleSpinBox, QLineEdit {
-  background: $input_bg; border: 1px solid $input_border; border-radius: 7px;
-  padding: 7px 10px; min-height: 22px; color: $input_text;
+/* 计划方块和次数框：序号、拖动、对调都在这套自绘控件里 */
+QFrame#Chip { background: $chip_bg; border: 1px solid $chip_border; border-radius: 8px; }
+QFrame#Chip:hover { border-color: $chip_hover_border; }
+QFrame#ChipDrop { background: $chip_drop_bg; border: 1px dashed $chip_drop_border; border-radius: 8px; }
+QSpinBox#ChipSpin {
+  background: $chip_spin_bg; border: 1px solid $chip_spin_border; border-radius: 5px;
+  color: $chip_text; padding: 0px 2px; min-height: 16px;
 }
-QComboBox:hover, QSpinBox:hover, QDoubleSpinBox:hover, QLineEdit:hover { border-color: $input_hover; }
-QLineEdit:focus { border-color: $accent; }
-QLineEdit:disabled { color: $primary_disabled_text; }
-QComboBox::drop-down { border: none; width: 22px; }
-QSpinBox::up-button, QSpinBox::down-button,
-QDoubleSpinBox::up-button, QDoubleSpinBox::down-button { width: 0px; border: none; }
-QComboBox QAbstractItemView {
-  background: $popup_bg; border: 1px solid $input_border;
-  selection-background-color: $accent; selection-color: $primary_text;
-  color: $input_text; outline: none;
+QSpinBox#ChipSpin::up-button, QSpinBox#ChipSpin::down-button {
+  width: 13px; border: none; background: transparent;
 }
+QPushButton#ChipX { background: transparent; border: none; color: $chip_x; font-size: 14px; padding: 0px; }
+QPushButton#ChipX:hover { color: #ff8a8a; }
 
-QMenu { background: $menu_bg; border: 1px solid $menu_border; border-radius: 8px; padding: 4px; color: $menu_text; }
-QMenu::item { padding: 5px 24px 5px 18px; border-radius: 5px; background: transparent; }
-QMenu::item:selected { background: $menu_selected_bg; color: $menu_text; }
-QMenu::item:disabled { color: $subtle; }
-QMenu::separator { height: 1px; background: $menu_border; margin: 4px 10px; }
-
+/* 关卡勾选列表保留整行点击逻辑，外观跟深色卡片统一 */
 QListWidget {
   background: $list_bg; border: 1px solid $list_border; border-radius: 7px;
   color: $text; padding: 4px; outline: none;
@@ -328,57 +279,14 @@ QListWidget::indicator:checked {
   image: url("@ASSETS@/icons/check-on.svg");
 }
 
+/* 刷本页两层滚动区保持透明，滚轮各滚各的 */
 QScrollArea { background: transparent; border: none; }
 QScrollArea > QWidget { background: transparent; }
 QScrollArea > QWidget > QWidget { background: transparent; }
 
-QFrame#Chip { background: $chip_bg; border: 1px solid $chip_border; border-radius: 8px; }
-QFrame#Chip:hover { border-color: $chip_hover_border; }
-QFrame#ChipDrop { background: $chip_drop_bg; border: 1px dashed $chip_drop_border; border-radius: 8px; }
-QSpinBox#ChipSpin {
-  background: $chip_spin_bg; border: 1px solid $chip_spin_border; border-radius: 5px;
-  color: $chip_text; padding: 0px 2px; min-height: 16px;
-}
-QSpinBox#ChipSpin::up-button, QSpinBox#ChipSpin::down-button {
-  width: 13px; border: none; background: transparent;
-}
-QLabel#ChipNo { color: $chip_no; font-weight: 600; }
-QLabel#ChipName { color: $chip_name; }
-QPushButton#ChipX { background: transparent; border: none; color: $chip_x; font-size: 14px; padding: 0px; }
-QPushButton#ChipX:hover { color: #ff8a8a; }
-
-QProgressBar {
-  background: $progress_bg; border: none; border-radius: 6px; height: 12px;
-  text-align: center; color: transparent;
-}
-QProgressBar::chunk { background: $progress_chunk; border-radius: 6px; }
-
-QPlainTextEdit {
-  background: $list_bg; border: 1px solid $list_border; border-radius: 8px;
-  color: $text; padding: 8px;
-}
-QLabel#State { color: $muted; font-size: 13px; padding: 2px; }
-QLabel#Hint { color: $muted; font-size: 12.5px; }
-QLabel#PageTitle { color: $title; font-size: 20px; font-weight: 600; }
-QLabel#PageSub { color: $muted; font-size: 12.5px; }
-QLabel#DialogTitle { color: $title; font-size: 17px; font-weight: 600; }
-QLabel#DialogBody { color: $text; font-size: 14.5px; }
-
-QDialog { background: $dialog_bg; }
+/* 内置帮助面板 HelpOverlay 是自绘遮罩，里面仍是 Qt 原生页签/浏览器/复选框 */
+QFrame#HelpPanel { background: $dialog_bg; border: 1px solid $win_border; border-radius: 14px; }
 QFrame#SuppressBox { background: $suppress_bg; border: 1px solid $suppress_border; border-radius: 8px; }
-QCheckBox#LoopCk {
-  color: $loop_text; font-size: 12px; font-weight: 600; spacing: 6px; padding: 1px 6px;
-  border: 1px solid $loop_border; border-radius: 6px; background: $loop_bg;
-}
-QCheckBox#LoopCk:hover { border-color: $loop_hover_border; color: $loop_text; }
-QCheckBox#LoopCk::indicator {
-  width: 16px; height: 16px; border: 1px solid $indicator_border;
-  border-radius: 4px; background: $indicator_bg;
-}
-QCheckBox#LoopCk::indicator:checked {
-  background: $indicator_checked; border-color: $indicator_checked;
-  image: url("@ASSETS@/icons/check-on.svg");
-}
 QCheckBox#SuppressCk { color: $text; font-size: 15px; spacing: 10px; padding: 2px; }
 QCheckBox#SuppressCk::indicator {
   width: 20px; height: 20px; border: 2px solid $indicator_border;
@@ -389,7 +297,6 @@ QCheckBox#SuppressCk::indicator:checked {
   background: $indicator_checked; border-color: $indicator_checked;
   image: url("@ASSETS@/icons/check-on.svg");
 }
-
 QTextBrowser {
   background: $list_bg; border: 1px solid $list_border; border-radius: 8px;
   color: $text; padding: 14px; font-size: 17px;
@@ -402,6 +309,12 @@ QTabBar::tab {
 QTabBar::tab:selected { background: $tab_selected_bg; color: $title; }
 QTabBar::tab:hover { color: $title; }
 
+/* 右键菜单与滚动条（自绘列表/文本框用） */
+QMenu { background: $menu_bg; border: 1px solid $menu_border; border-radius: 8px; padding: 4px; color: $menu_text; }
+QMenu::item { padding: 5px 24px 5px 18px; border-radius: 5px; background: transparent; }
+QMenu::item:selected { background: $menu_selected_bg; color: $menu_text; }
+QMenu::item:disabled { color: $subtle; }
+QMenu::separator { height: 1px; background: $menu_border; margin: 4px 10px; }
 QScrollBar:vertical { background: transparent; width: 8px; margin: 12px 2px; border-radius: 4px; }
 QScrollBar::handle:vertical { background: $scroll_handle; border-radius: 4px; min-height: 24px; }
 QScrollBar::handle:vertical:hover { background: $scroll_handle_hover; }
@@ -412,7 +325,6 @@ QScrollBar::handle:horizontal:hover { background: $scroll_handle_hover; }
 QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }
 QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 """
-
 
 def build_qss(key="dark"):
     import string
@@ -462,47 +374,29 @@ def load_doc(name: str) -> str:
     return f"（找不到说明文件：{name}）\n\n你可以自己新建一个 {name}.txt 放在程序旁边。"
 
 
-class DarkMsg(QDialog):
+class DarkMsg(MessageBoxBase):
     """
-    工具箱内弹窗（替代系统 QMessageBox，保证深色主题下文字清晰）
-      ask=True   -> 确定/取消，返回 bool
-      ask=False  -> 只有确定
+    工具箱内弹窗，改用 qfluentwidgets 的 MessageBoxBase：
+    标题 + 正文 + 底部按钮，自带深/浅色主题和遮罩。接口与原来保持一致：
+      info / warn 只有一个「确定」；confirm 返回 True/False。
     """
 
     def __init__(self, parent, title: str, text: str,
                  ask=False, ok_text="确定", cancel_text="取消"):
         super().__init__(parent)
         self.setWindowTitle(title)
-        self.setModal(True)
-        self.setMinimumWidth(420)
-        self.setStyleSheet(QSS)
-
-        v = QVBoxLayout(self)
-        v.setContentsMargins(20, 18, 20, 16)
-        v.setSpacing(14)
-
-        head = QLabel(title)
-        head.setObjectName("DialogTitle")
-        v.addWidget(head)
-
-        body = QLabel(text)
-        body.setWordWrap(True)
-        body.setObjectName("DialogBody")
-        v.addWidget(body)
-
-        row = QHBoxLayout()
-        row.addStretch(1)
-        if ask:
-            no = QPushButton(cancel_text)
-            no.setObjectName("Ghost")
-            no.clicked.connect(self.reject)
-            row.addWidget(no)
-        ok = QPushButton(ok_text)
-        ok.setObjectName("Primary")
-        ok.clicked.connect(self.accept)
-        ok.setDefault(True)
-        row.addWidget(ok)
-        v.addLayout(row)
+        title_label = SubtitleLabel(title, self)
+        body_label = BodyLabel(text, self)
+        body_label.setWordWrap(True)
+        body_label.setMinimumWidth(360)
+        body_label.setMaximumWidth(520)
+        self.viewLayout.addWidget(title_label)
+        self.viewLayout.addWidget(body_label)
+        self.yesButton.setText(ok_text)
+        self.cancelButton.setText(cancel_text)
+        if not ask:
+            self.hideCancelButton()
+        self.widget.adjustSize()
 
     @staticmethod
     def info(parent, title, text):
@@ -518,7 +412,7 @@ class DarkMsg(QDialog):
                        ok_text=ok_text, cancel_text=cancel_text).exec() == QDialog.Accepted
 
 
-class UpdateMsg(QDialog):
+class UpdateMsg(MessageBoxBase):
     """
     更新提示：稍后 / 去 Releases 下载 / 立即更新。
     关掉窗口 = 稍后；choice 1 = 立即更新，2 = 去网页。
@@ -528,77 +422,61 @@ class UpdateMsg(QDialog):
         super().__init__(parent)
         self.choice = 0
         self.setWindowTitle(title)
-        self.setModal(True)
-        self.setMinimumWidth(480)
-        self.setStyleSheet(QSS)
-
-        v = QVBoxLayout(self)
-        v.setContentsMargins(20, 18, 20, 16)
-        v.setSpacing(14)
-
-        head = QLabel(title)
-        head.setObjectName("DialogTitle")
-        v.addWidget(head)
-
-        body = QLabel(text)
-        body.setWordWrap(True)
-        body.setObjectName("DialogBody")
-        v.addWidget(body)
-
-        row = QHBoxLayout()
-        row.addStretch(1)
-        later = QPushButton("稍后")
-        later.setObjectName("Ghost")
-        later.clicked.connect(self.reject)
-        row.addWidget(later)
-        web = QPushButton("去 Releases 下载")
-        web.setObjectName("Ghost")
-        web.clicked.connect(lambda: self._pick(2))
-        row.addWidget(web)
+        title_label = SubtitleLabel(title, self)
+        from qfluentwidgets import TextEdit
+        self.viewLayout.addWidget(title_label)
+        self.notes = TextEdit(self)
+        self.notes.setReadOnly(True)
+        self.notes.setPlainText(text)
+        self.notes.setFixedSize(min(510, max(300, parent.width()-96)), min(310, max(150, parent.height()-230)))
+        self.viewLayout.addWidget(self.notes)
+        self.yesButton.setText("立即更新")
+        self.cancelButton.setText("稍后")
+        self.webButton = PushButton()
+        self.webButton.setText("去 Releases 下载")
+        self.webButton.clicked.connect(lambda: self._pick(2))
+        self.buttonLayout.insertWidget(1, self.webButton)
         if can_auto:
-            ok = QPushButton("立即更新")
-            ok.setObjectName("Primary")
-            ok.setDefault(True)
-            ok.clicked.connect(lambda: self._pick(1))
-            row.addWidget(ok)
-        v.addLayout(row)
+            self.yesButton.clicked.connect(lambda: self._pick(1))
+        else:
+            self.yesButton.hide()
+        self.widget.adjustSize()
 
     def _pick(self, n):
         self.choice = n
         self.accept()
 
 
-class UpdateProgress(QDialog):
-    """点「立即更新」后显示的下载进度窗"""
+class UpdateProgress(MessageBoxBase):
+    """点「立即更新」后显示的下载进度窗（Fluent 遮罩对话框 + ProgressBar）"""
 
     def __init__(self, parent, version):
         super().__init__(parent)
         self._done = False
         self.setWindowTitle("正在更新")
-        self.setModal(True)
-        self.setMinimumWidth(460)
-        self.setWindowFlag(Qt.WindowCloseButtonHint, False)
-        v = QVBoxLayout(self)
-        v.setContentsMargins(20, 18, 20, 16)
-        v.setSpacing(12)
-        head = QLabel(("正在更新到 v%s" % version) if version else "正在更新")
-        head.setObjectName("DialogTitle")
-        v.addWidget(head)
-        self.lbl_stage = QLabel("正在连接更新服务器…")
-        self.lbl_stage.setObjectName("DialogBody")
+        self.yesButton.hide()
+        self.cancelButton.hide()
+        self.buttonGroup.hide()
+        head = SubtitleLabel(("正在更新到 v%s" % version) if version else "正在更新", self)
+        self.lbl_stage = BodyLabel("正在连接更新服务器…", self)
         self.lbl_stage.setWordWrap(True)
-        v.addWidget(self.lbl_stage)
-        self.bar = QProgressBar()
+        self.bar = ProgressBar(self, useAni=False)
         self.bar.setFixedHeight(12)
         self.bar.setTextVisible(False)
         self.bar.setRange(0, 0)
-        v.addWidget(self.bar)
-        self.lbl_progress = QLabel("正在准备…")
-        self.lbl_progress.setObjectName("DialogBody")
-        v.addWidget(self.lbl_progress)
+        self.lbl_progress = CaptionLabel("正在准备…", self)
+        self.viewLayout.addWidget(head)
+        self.viewLayout.addWidget(self.lbl_stage)
+        self.viewLayout.addWidget(self.bar)
+        self.viewLayout.addWidget(self.lbl_progress)
+        self.stopButton = PushButton('取消下载')
+        self.viewLayout.addWidget(self.stopButton)
+        self.widget.setFixedWidth(480)
 
     def set_stage(self, text):
         self.lbl_stage.setText(text)
+        if '下载完成' in text:
+            self.stopButton.setEnabled(False)
 
     def set_progress(self, got, total):
         if total > 0:
@@ -650,14 +528,13 @@ class HelpOverlay(QWidget):
         pv.setContentsMargins(18, 16, 18, 14)
         pv.setSpacing(10)
 
-        head = QLabel("欢迎使用 · 使用说明" if first_run else "使用说明")
-        head.setStyleSheet("color:#f0f2f5; font-size:18px; font-weight:600;")
+        head = SubtitleLabel("欢迎使用 · 使用说明" if first_run else "使用说明")
         pv.addWidget(head)
 
         if first_run:
-            tip = QLabel("第一次使用，先看一遍：① 启动游戏并登录　② 刷新关卡 → 开始刷本")
+            tip = BodyLabel("第一次使用，先看一遍：① 启动游戏并登录　② 刷新关卡 → 开始刷本")
             tip.setWordWrap(True)
-            tip.setStyleSheet("color:#9fc0ff; font-size:14.5px;")
+            tip.setStyleSheet("color:#60cdff; font-size:14px;")
             pv.addWidget(tip)
 
         tabs = QTabWidget()
@@ -687,13 +564,11 @@ class HelpOverlay(QWidget):
             bl.addWidget(ck)
             row.addWidget(box)
         row.addStretch(1)
-        close = QPushButton("稍后再说" if first_run else "关闭")
-        close.setObjectName("Ghost")
+        close = _button("稍后再说" if first_run else "关闭")
         close.clicked.connect(self._close)
         row.addWidget(close)
         if first_run:
-            ok = QPushButton("开始使用")
-            ok.setObjectName("Primary")
+            ok = _button("开始使用", primary=True)
             ok.clicked.connect(self._close)
             row.addWidget(ok)
         pv.addLayout(row)
@@ -765,60 +640,7 @@ class InnerScrollArea(QScrollArea):
         e.accept()
 
 
-class TitleBar(QWidget):
-    """无边框窗口的标题栏：可拖动、最小化、最大化、关闭"""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setObjectName("TitleBar")
-        self.setFixedHeight(38)
-        self._drag = None
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(14, 0, 8, 0)
-        lay.setSpacing(8)
-        t = QLabel(APP_NAME); t.setObjectName("TitleText")
-        lay.addWidget(t)
-        ver = QLabel(f"v{VERSION}"); ver.setObjectName("VersionText")
-        lay.addWidget(ver)
-        lay.addStretch(1)
-        b_min = QPushButton("—")
-        b_min.setObjectName("WinBtn")
-        b_min.setToolTip("最小化")
-        b_min.clicked.connect(self.window().showMinimized)
-        b_max = QPushButton("□")
-        b_max.setObjectName("WinBtn")
-        b_max.setToolTip("最大化 / 还原")
-        b_max.clicked.connect(self._toggle_max)
-        b_close = QPushButton("✕")
-        b_close.setObjectName("WinClose")
-        b_close.setToolTip("关闭")
-        b_close.clicked.connect(self.window().close)
-        for b in (b_min, b_max, b_close):
-            lay.addWidget(b)
-
-    def _toggle_max(self):
-        if self.window().isMaximized():
-            self.window().showNormal()
-        else:
-            self.window().showMaximized()
-
-    def mousePressEvent(self, e):
-        if e.button() == Qt.LeftButton:
-            self._drag = e.globalPosition().toPoint() - self.window().frameGeometry().topLeft()
-
-    def mouseMoveEvent(self, e):
-        if self._drag is not None and (e.buttons() & Qt.LeftButton):
-            self.window().move(e.globalPosition().toPoint() - self._drag)
-
-    def mouseReleaseEvent(self, e):
-        self._drag = None
-
-    def mouseDoubleClickEvent(self, e):
-        if e.button() == Qt.LeftButton:
-            self._toggle_max()
-
-
-class MainWindow(QMainWindow):
+class MainWindow(FluentWindow):
     # 更新检查在后台线程跑，结果用信号送回主线程
     update_found = Signal(dict)
     update_done = Signal(bool, str)
@@ -829,47 +651,65 @@ class MainWindow(QMainWindow):
         self.cfg = config.load()
         self.worker = None
         self._launch_state = "idle"
+        # FluentWindow 不是 QMainWindow，没有 statusBar()；老代码里有几处状态栏提示，
+        # 挂一个隐藏的 QStatusBar 兼容，界面上重要提示另外走 _toast (InfoBar)。
+        self._status_bar = QStatusBar(self)
+        self._status_bar.hide()
 
-        self.setWindowTitle(f"{APP_NAME}  v{VERSION}")
-        self.setWindowIcon(app_icon())
         # 按屏幕可用高度收一点：1366×768 的笔记本上 720 会顶到任务栏
         _scr = QApplication.primaryScreen()
         _avail = _scr.availableGeometry().height() if _scr else 720
         self._theme = str(self.cfg.get("ui_theme") or "dark")
         if self._theme not in THEMES:
             self._theme = "dark"
-        self.setWindowFlags(Qt.FramelessWindowHint | Qt.Window)
-        self.setAttribute(Qt.WA_TranslucentBackground)
+        apply_fluent_theme(self._theme)
+
+        self.setWindowTitle(f"{APP_NAME}  v{VERSION}")
+        self.setWindowIcon(app_icon())
         self.resize(1050, max(600, min(720, _avail - 96)))
+        try:
+            self.setMicaEffectEnabled(False)
+        except Exception:
+            pass
 
-        root = QWidget(); root.setObjectName("Root")
-        self.setCentralWidget(root)
-        rl = QVBoxLayout(root)
-        rl.setContentsMargins(0, 0, 0, 0)
-        rl.setSpacing(0)
-        surface = QFrame(); surface.setObjectName("WindowSurface")
-        rl.addWidget(surface)
-        sur = QVBoxLayout(surface)
-        sur.setContentsMargins(0, 0, 0, 0)
-        sur.setSpacing(0)
-        sur.addWidget(TitleBar(self))
+        # 导航栏：FluentWindow 自带的 NavigationInterface，展开宽度收窄到接近原来的侧栏
+        nav = self.navigationInterface
+        try:
+            nav.setExpandWidth(196)
+            nav.setMinimumExpandWidth(760)
+            nav.setCollapsible(True)
+        except Exception:
+            pass
 
-        body = QHBoxLayout()
-        body.setContentsMargins(0, 0, 0, 0)
-        body.setSpacing(0)
-        body.addWidget(self._build_sidebar())
+        # 页面仍然沿用原来的四个构建函数和全部属性名，只把外壳换成 FluentWindow
+        self.page_launch = self._page_launch()
+        self.page_launch.setObjectName("launchPage")
+        self.page_farm = self._page_farm()
+        self.page_farm.setObjectName("farmPage")
+        self.page_settings = self._page_settings()
+        self.page_settings.setObjectName("settingsPage")
+        self.page_log = self._page_log()
+        self.page_log.setObjectName("logPage")
+        self._pages = [self.page_launch, self.page_farm,
+                       self.page_settings, self.page_log]
+        self.stack = self.stackedWidget
+        self.addSubInterface(self.page_launch, FluentIcon.HOME, "主页")
+        self.addSubInterface(self.page_farm, FluentIcon.GAME, "任务")
+        self.addSubInterface(self.page_settings, FluentIcon.SETTING, "设置")
+        self.addSubInterface(self.page_log, FluentIcon.DOCUMENT, "日志")
+        try:
+            self.navigationInterface.setCurrentItem("launchPage")
+            self.stack.setCurrentWidget(self.page_launch)
+            # Fluent 导航默认是 48px 图标条，这里按原界面习惯默认展开成带文字的侧栏
+            self.navigationInterface.expand(useAni=False)
+        except Exception:
+            pass
 
-        self.stack = QStackedWidget()
-        self.stack.addWidget(self._page_launch())
-        self.stack.addWidget(self._page_farm())
-        self.stack.addWidget(self._page_settings())
-        self.stack.addWidget(self._page_log())
-        body.addWidget(self.stack, 1)
-        sur.addLayout(body, 1)
-
-        self.statusBar().showMessage("就绪")
-        self.statusBar().hide()
-        self.nav_buttons[0].setChecked(True)
+        try:
+            self.statusBar().showMessage("就绪")
+            self.statusBar().hide()
+        except Exception:
+            pass
         self._apply_theme(self._theme, save=False)
         self._ready = False          # 初始化期间不触发"回主界面"
         self._filling = False        # 填关卡勾选列表时不要把信号当成用户操作
@@ -904,6 +744,7 @@ class MainWindow(QMainWindow):
         self.update_done.connect(self._on_update_done)
         self.update_progress.connect(self._on_update_progress)
         updater.cleanup_leftovers()
+        QTimer.singleShot(0, self._confirm_update)
         QTimer.singleShot(8000, self._check_update)
 
         # 每天提醒一次：曜日任務还没读（不再自动静默读取）
@@ -913,50 +754,19 @@ class MainWindow(QMainWindow):
         self.daytimer.start(30 * 60 * 1000)   # 每 30 分钟检查一次是否跨天
         QTimer.singleShot(3000, self._check_profile_mismatch)
 
-    # ---------------- 左侧导航 ----------------
-    def _build_sidebar(self) -> QWidget:
-        sb = QFrame(); sb.setObjectName("SidePane")
-        sb.setFixedWidth(170)
-        v = QVBoxLayout(sb)
-        v.setContentsMargins(8, 12, 8, 12)
-        v.setSpacing(4)
+    def statusBar(self):
+        """兼容旧代码里的 self.statusBar().showMessage(...)；FluentWindow 本身没有状态栏。"""
+        return self._status_bar
 
-        self.nav_buttons = []
-        for i, (ic, text) in enumerate([("play", "主页"), ("swords", "任务"),
-                                        ("settings", "设置"), ("scroll-text", "日志")]):
-            b = QPushButton(text)
-            b.setObjectName("NavItem")
-            b.setIcon(icon(ic))
-            b.setIconSize(QSize(17, 17))
-            b.setCheckable(True)
-            b.setCursor(Qt.PointingHandCursor)
-            b.clicked.connect(lambda _=False, idx=i: self._goto(idx))
-            v.addWidget(b)
-            self.nav_buttons.append(b)
-
-        v.addStretch(1)
-        lbl_t = QLabel("主题")
-        lbl_t.setObjectName("SideFoot")
-        v.addWidget(lbl_t)
-        self.cb_theme = QComboBox()
-        for key, name in THEME_NAMES:
-            self.cb_theme.addItem(name, key)
-        idx = self.cb_theme.findData(self._theme)
-        self.cb_theme.setCurrentIndex(idx if idx >= 0 else 0)
-        self.cb_theme.currentIndexChanged.connect(self._on_theme_changed)
-        v.addWidget(self.cb_theme)
-        v.addSpacing(4)
-        self.lbl_conn = QLabel("")
-        self.lbl_conn.setObjectName("SideFoot")
-        v.addWidget(self.lbl_conn)
-        return sb
-
+    # ---------------- 主题与页面切换 ----------------
     def _apply_theme(self, key, save=True):
         global QSS, UI_THEME
         key = key if key in THEMES else "dark"
         UI_THEME = key
-        QSS = build_qss(key)
         self._theme = key
+        # 先让 Fluent 切主题和主题色，再套一层只针对自绘控件的老配色
+        apply_fluent_theme(key)
+        QSS = build_qss(key)
         app = QApplication.instance()
         if app is not None:
             app.setStyleSheet(QSS)
@@ -966,7 +776,6 @@ class MainWindow(QMainWindow):
                 self.cb_theme.blockSignals(True)
                 self.cb_theme.setCurrentIndex(idx)
                 self.cb_theme.blockSignals(False)
-        self._style_combo_popups(key)
         if save:
             self.cfg["ui_theme"] = key
             config.save(self.cfg)
@@ -975,28 +784,27 @@ class MainWindow(QMainWindow):
         key = self.cb_theme.itemData(idx) or "dark"
         self._apply_theme(key)
 
-    def _style_combo_popups(self, key):
-        t = THEMES.get(key, THEMES["dark"])
-        css = (
-            "QFrame { background: %s; border: 1px solid %s; border-radius: 8px; }"
-            " QAbstractItemView { background: %s; color: %s; border: none; outline: none;"
-            " selection-background-color: %s; selection-color: %s; }"
-        ) % (t["popup_bg"], t["input_border"], t["popup_bg"], t["input_text"],
-             t["accent"], t["primary_text"])
-        for cb in self.findChildren(QComboBox):
-            try:
-                popup = cb.view().window()
-                if popup is not None and popup is not self:
-                    popup.setStyleSheet(css)
-            except Exception:
-                pass
-
     def _goto(self, idx):
-        self.stack.setCurrentIndex(idx)
-        for i, b in enumerate(self.nav_buttons):
-            b.setChecked(i == idx)
+        """兼容旧调用：切到第 idx 个页面，并同步导航栏高亮。"""
+        try:
+            page = self._pages[idx]
+            self.switchTo(page)
+            self.navigationInterface.setCurrentItem(page.objectName())
+        except Exception:
+            pass
+
+    def _toast(self, title, content="", kind="success"):
+        """右下角/右上角浮出一条 InfoBar 提示，不挡操作。"""
+        try:
+            fn = {"success": InfoBar.success, "warning": InfoBar.warning,
+                  "error": InfoBar.error, "info": InfoBar.info}.get(kind, InfoBar.success)
+            fn(title=title, content=content, orient=Qt.Horizontal, isClosable=False,
+               duration=2200, position=InfoBarPosition.TOP_RIGHT, parent=self)
+        except Exception:
+            pass
 
     # ---------------- 页面1：启动游戏 ----------------
+
     def _page_launch(self) -> QWidget:
         w = QWidget()
         v = QVBoxLayout(w)
@@ -1006,11 +814,16 @@ class MainWindow(QMainWindow):
         v.addWidget(Banner("にじたま 工具箱", ""))
 
         c1 = Card("gamepad-2", "启动游戏")
-        self.btn_launch = QPushButton("启动")
-        self.btn_launch.setObjectName("Primary")
+        self.btn_launch = _button("启动", primary=True)
         self.btn_launch.clicked.connect(self.open_game)
         c1.add_right(self.btn_launch)
         v.addWidget(c1)
+
+        # 连接状态原来在侧栏底部，侧栏换成 Fluent 导航后挪到主页单独一张卡片
+        cconn = Card("circle-dot", "连接状态", "调试端口 9222 是否在监听，每一两秒自动刷新")
+        self.lbl_conn = QLabel("")
+        cconn.add_right(self.lbl_conn)
+        v.addWidget(cconn)
 
         # 窗口大小直接在这里选，不再跳转设置
         c2 = Card("monitor", "窗口大小")
@@ -1194,7 +1007,7 @@ class MainWindow(QMainWindow):
         self.sp_interval.setRange(0, 120)
         self.sp_interval.setSingleStep(0.5)
         self.sp_interval.setDecimals(1)
-        self.sp_interval.setFixedWidth(96)
+        self.sp_interval.setFixedWidth(132)
         self.sp_interval.setValue(float(self.cfg.get("interval", 2.0)))
 
         self.cb_order = QComboBox()
@@ -1211,7 +1024,7 @@ class MainWindow(QMainWindow):
         self.sp_bath_accel = QSpinBox()
         self.sp_bath_accel.setRange(0, 600)
         self.sp_bath_accel.setValue(int(self.cfg.get("bath_accel_after", 5) or 0))
-        self.sp_bath_accel.setFixedWidth(90)
+        self.sp_bath_accel.setFixedWidth(132)
         self.sp_bath_accel.setSuffix(" 分")
         self.sp_bath_accel.setToolTip(
             "剩余时间超过这个分钟数，就用 1 个道具把角色直接治好（默认 5 分钟）；\n"
@@ -1280,9 +1093,8 @@ class MainWindow(QMainWindow):
         self.lbl_copy = QLabel("副本")
         self.lbl_copy.setFixedWidth(44)     # 和下面「话」等宽，两个下拉框才能左边界对齐
         # 「读取」放在副本这一行：关卡那行只留标签和列表，按钮挪上来位置够
-        self.btn_read_stages = QPushButton("读取")
-        self.btn_read_stages.setObjectName("Ghost")
-        self.btn_read_stages.setFixedWidth(64)
+        self.btn_read_stages = _button("读取")
+        self.btn_read_stages.setFixedWidth(72)
         self.btn_read_stages.setToolTip(
             "重新读取关卡列表（曜日任務就重新读今天的关卡）")
         self.btn_read_stages.clicked.connect(self.read_stages_list)
@@ -1300,9 +1112,8 @@ class MainWindow(QMainWindow):
         self.cb_chapter.setMinimumWidth(420)   # 和关卡列表同宽（最小/最大都一样），窄窗口也不跑偏
         self.cb_chapter.setMaximumWidth(600)   # 和下面关卡列表同宽，两行右边界才对得齐
         self.cb_chapter.currentIndexChanged.connect(self._on_chapter_changed)
-        self.btn_read_chapters = QPushButton("读取话列表")
-        self.btn_read_chapters.setObjectName("Ghost")
-        self.btn_read_chapters.setFixedWidth(116)
+        self.btn_read_chapters = _button("读取话列表")
+        self.btn_read_chapters.setFixedWidth(128)
         self.btn_read_chapters.clicked.connect(self.read_chapters_list)
         # 曜日任務没有「话」这一层，那一行空着浪费，放个「金曜日（周五）」
         self.lbl_weekday = QLabel("")
@@ -1362,8 +1173,8 @@ class MainWindow(QMainWindow):
 
         c3.right.addLayout(col)
 
-        rbox = QFrame()
-        rbox.setObjectName("Card")
+        rbox = CardWidget()
+        rbox.setBorderRadius(10)
         rcol = QVBoxLayout(rbox)
         rcol.setContentsMargins(14, 10, 14, 10)
         rcol.setSpacing(6)
@@ -1374,8 +1185,8 @@ class MainWindow(QMainWindow):
         top_row.addWidget(rtitle)
 
         # 只勾一个关卡时出现：勾上一就不数场次，一直打这一关
-        self.ck_loop = QCheckBox("一直刷")
-        self.ck_loop.setObjectName("LoopCk")
+        self.ck_loop = CheckBox()
+        self.ck_loop.setText("一直刷")
         self.ck_loop.setToolTip(
             "只勾一个关卡时可用。勾上就不数场次，一直打这一关，直到点「停止」。\n"
             "负伤、魂守不足这些还是会照常停下来处理。")
@@ -1385,19 +1196,16 @@ class MainWindow(QMainWindow):
         top_row.addWidget(self.ck_loop)
         top_row.addStretch(1)
 
-        self.btn_start = QPushButton("开始刷本")
-        self.btn_start.setObjectName("RunPrimary")
-        self.btn_start.setFixedHeight(30)
+        self.btn_start = _button("开始刷本", primary=True)
+        self.btn_start.setFixedHeight(32)
         self.btn_start.clicked.connect(self.on_start)
-        self.btn_pause = QPushButton("暂停")
-        self.btn_pause.setObjectName("RunGhost")
-        self.btn_pause.setFixedHeight(30)
+        self.btn_pause = _button("暂停")
+        self.btn_pause.setFixedHeight(32)
         self.btn_pause.setEnabled(False)
         self.btn_pause.setToolTip("立刻停手；正在打的那一场会自己打完，停在结算界面，点「继续」接着刷")
         self.btn_pause.clicked.connect(self.on_pause)
-        self.btn_stop = QPushButton("停止")
-        self.btn_stop.setObjectName("RunGhost")
-        self.btn_stop.setFixedHeight(30)
+        self.btn_stop = _button("停止")
+        self.btn_stop.setFixedHeight(32)
         self.btn_stop.setEnabled(False)
         self.btn_stop.clicked.connect(self.on_stop)
         top_row.addWidget(self.btn_start)
@@ -1418,8 +1226,8 @@ class MainWindow(QMainWindow):
         bottom_row.addWidget(self.lbl_state)
         rcol.addLayout(bottom_row)
 
-        lbox = QFrame()
-        lbox.setObjectName("Card")
+        lbox = CardWidget()
+        lbox.setBorderRadius(10)
         lcol = QVBoxLayout(lbox)
         lcol.setContentsMargins(16, 14, 16, 14)
         lcol.setSpacing(6)
@@ -1433,17 +1241,13 @@ class MainWindow(QMainWindow):
         self.lbl_recent.setTextInteractionFlags(Qt.TextSelectableByMouse)
         lcol.addWidget(self.lbl_recent, 1)
 
-        tab_row = QHBoxLayout()
-        tab_row.setSpacing(4)
-        self._farm_tab_btns = []
+        # 任务页内的三个子页签改用 Fluent Pivot（带滑动指示条）
+        self.farm_pivot = Pivot()
         for i, name in enumerate(("任务", "运行设置", "最近日志")):
-            b = QPushButton(name)
-            b.setObjectName("SubTab")
-            b.setCheckable(True)
-            b.setCursor(Qt.PointingHandCursor)
-            b.clicked.connect(lambda _=False, idx=i: self._show_farm_tab(idx))
-            tab_row.addWidget(b)
-            self._farm_tab_btns.append(b)
+            self.farm_pivot.addItem("farm_tab_%d" % i, name)
+        self.farm_pivot.currentItemChanged.connect(self._reveal_farm_tab)
+        tab_row = QHBoxLayout()
+        tab_row.addWidget(self.farm_pivot)
         tab_row.addStretch(1)
         v.addLayout(tab_row)
 
@@ -1477,9 +1281,20 @@ class MainWindow(QMainWindow):
         outer.addWidget(self.farm_scroll)
         return page
 
+    def _reveal_farm_tab(self, key):
+        try:
+            idx = int(str(key).rsplit("_", 1)[-1])
+        except Exception:
+            return
+        for i, p in enumerate(self._farm_pages):
+            p.setVisible(i == idx)
+
     def _show_farm_tab(self, idx):
-        for i, (b, p) in enumerate(zip(self._farm_tab_btns, self._farm_pages)):
-            b.setChecked(i == idx)
+        try:
+            self.farm_pivot.setCurrentItem("farm_tab_%d" % idx)
+        except Exception:
+            pass
+        for i, p in enumerate(self._farm_pages):
             p.setVisible(i == idx)
 
     # ---------------- 页面3：设置 ----------------
@@ -1492,6 +1307,18 @@ class MainWindow(QMainWindow):
         head = QLabel("设置")
         head.setObjectName("PageTitle")
         v.addWidget(head)
+
+        # 主题原来在侧栏底部，侧栏交给 Fluent 导航后挪到设置页第一项
+        ctheme = Card("settings", "界面风格", "深色 / 半透明（按深色显示）/ 亮色，切换后立即生效并记住")
+        self.cb_theme = QComboBox()
+        for key, name in THEME_NAMES:
+            self.cb_theme.addItem(name, key)
+        idx = self.cb_theme.findData(self._theme)
+        self.cb_theme.setCurrentIndex(idx if idx >= 0 else 0)
+        self.cb_theme.setMinimumWidth(180)
+        self.cb_theme.currentIndexChanged.connect(self._on_theme_changed)
+        ctheme.add_right(self.cb_theme)
+        v.addWidget(ctheme)
 
         c1 = Card("monitor", "窗口大小")
         self.cb_win_set = QComboBox()
@@ -1533,8 +1360,11 @@ class MainWindow(QMainWindow):
         self.sw_update = ToggleSwitch(bool(self.cfg.get("check_update", True)))
         self.sw_update.setToolTip(
             "打包版才有用：发现新版本弹窗，可以一键更新\n"
-            "只换主程序和说明文档，不动运行库\n"
+            "全量更新程序和运行库，保留设置和登录状态\n"
             "源码版（pythonw app.py）不检查，免得把自己换掉")
+        history = PushButton('更新公告')
+        history.clicked.connect(lambda: self._show_notes())
+        cupd.add_right(history)
         cupd.add_right(self.sw_update)
         v.addWidget(cupd)
 
@@ -1560,28 +1390,26 @@ class MainWindow(QMainWindow):
 
         cal = Card("settings", "自动登录")
         _mail, _pw = account.load()
-        self.ed_email = QLineEdit(_mail)
+        self.ed_email = QLineEdit()
+        self.ed_email.setText(_mail)
         self.ed_email.setPlaceholderText("登录邮箱")
         self.ed_email.setFixedWidth(210)
         cal.add_right(self.ed_email)
-        self.ed_pw = QLineEdit("")
+        self.ed_pw = QLineEdit()
         self.ed_pw.setEchoMode(QLineEdit.Password)
         self.ed_pw.setPlaceholderText("密码（已保存，留空不改）" if _pw else "密码")
         self.ed_pw.setFixedWidth(160)
         cal.add_right(self.ed_pw)
 
-        self.btn_save_acc = QPushButton("保存")
-        self.btn_save_acc.setObjectName("Ghost")
+        self.btn_save_acc = _button("保存")
         self.btn_save_acc.setToolTip("只存这一行的登录账号；跟下面「保存设置」互不影响")
         self.btn_save_acc.clicked.connect(self.save_account)
         cal.add_right(self.btn_save_acc)
         v.addWidget(cal)
 
-        save = QPushButton("保存设置")
-        save.setObjectName("Primary")
+        save = _button("保存设置", primary=True)
         save.clicked.connect(self.save_settings)
-        self.btn_restart = QPushButton("重启程序")
-        self.btn_restart.setObjectName("Ghost")
+        self.btn_restart = _button("重启程序")
         self.btn_restart.setToolTip(
             "先保存设置，再把自己关掉重开。\n"
             "源码版改完代码不用手动关窗口再双击，点这个就行。")
@@ -1610,14 +1438,14 @@ class MainWindow(QMainWindow):
         v.addWidget(self.txt_log, 1)
 
         row = QHBoxLayout()
-        b1 = QPushButton("清空"); b1.setObjectName("Ghost")
+        b1 = _button("清空")
         b1.clicked.connect(self._clear_logs)
-        b2 = QPushButton("复制全部"); b2.setObjectName("Ghost")
+        b2 = _button("复制全部")
         b2.clicked.connect(self._copy_log)
-        b3 = QPushButton("错误日志"); b3.setObjectName("Ghost")
+        b3 = _button("错误日志")
         b3.setToolTip("打开 data/error.log（程序出错时自动记录）")
         b3.clicked.connect(self._open_error_log)
-        b4 = QPushButton("会话日志"); b4.setObjectName("Ghost")
+        b4 = _button("会话日志")
         b4.setToolTip("打开 data/session.log（完整操作记录，卡死时用它排查）")
         b4.clicked.connect(self._open_session_log)
         row.addWidget(b1); row.addWidget(b2); row.addWidget(b3); row.addWidget(b4)
@@ -2220,6 +2048,31 @@ class MainWindow(QMainWindow):
         self.refresh_stages()
 
     # ---------------- 检查更新 ----------------
+    def _confirm_update(self):
+        if updater.confirm_start():
+            self._show_notes(True)
+
+    def _show_notes(self, updated=False):
+        from pathlib import Path
+        import sys
+        root = Path(sys.executable if updater.is_frozen() else __file__).resolve().parent
+        folder = root / 'docs' if updater.is_frozen() else root
+        def read_note(name):
+            try:
+                return (folder / name).read_text(encoding='utf-8-sig').strip()
+            except (OSError, UnicodeError):
+                return ''
+        notes = read_note('release-notes.txt')
+        history = read_note('CHANGELOG.md')
+        version = updater.current_version()
+        dlg = UpdateMsg(self, ('已更新至 v' if updated else '更新公告 · v') + version,
+                        updater.format_notes(notes, history, version, updated), False)
+        dlg.cancelButton.setText('知道了')
+        dlg.webButton.setText('查看发布页')
+        dlg.exec()
+        if dlg.choice == 2:
+            QDesktopServices.openUrl(QUrl(updater.RELEASES_PAGE))
+
     def _check_update(self):
         if not self.cfg.get("check_update", True):
             return
@@ -2241,13 +2094,12 @@ class MainWindow(QMainWindow):
         try:
             ver = info.get("version") or ""
             notes = (info.get("notes") or "").strip()
-            if len(notes) > 500:
-                notes = notes[:500].rstrip() + "…"
-            text = "当前版本 %s，最新版本 %s。\n\n" % (updater.current_version(), ver)
-            if notes:
-                text += notes + "\n\n"
-            text += ("点「立即更新」自动下载并替换程序，完成后会自己重启。\n"
-                     "只换主程序和说明文档，不动运行库。")
+            size = info.get('size') or 0
+            text = f'当前版本 v{updater.current_version()}  →  v{ver}'
+            if size:
+                text += f'    ·    {size / 1048576:.1f} MB'
+            text += '\n全量更新，保留个人设置和登录状态。\n\n'
+            text += notes or '该版本未填写更新说明。'
             dlg = UpdateMsg(self, "发现新版本 " + ver, text,
                             can_auto=bool(info.get("update_url")))
             dlg.exec()
@@ -2264,10 +2116,12 @@ class MainWindow(QMainWindow):
             return
         ver = info.get("version") or ""
         self._update_dlg = UpdateProgress(self, ver)
+        self._cancel_download = threading.Event()
+        self._update_dlg.stopButton.clicked.connect(self._cancel_download.set)
         self._update_dlg.show()
         self.append_log(f">>> 正在下载更新 {ver} …")
         self.statusBar().showMessage("下载更新…")
-        threading.Thread(target=self._download_update, args=(url,), daemon=True).start()
+        threading.Thread(target=self._download_update, args=(info,), daemon=True).start()
 
     def _on_update_progress(self, got, total, msg):
         dlg = getattr(self, "_update_dlg", None)
@@ -2283,19 +2137,23 @@ class MainWindow(QMainWindow):
         else:
             dlg.set_progress(got, total)
 
-    def _download_update(self, url):
+    def _download_update(self, info):
         ok, msg = False, ""
         try:
-            dst = paths.DATA_DIR / "update.zip"
+            import tempfile
+            temp = tempfile.TemporaryDirectory(dir=paths.DATA_DIR)
+            from pathlib import Path
+            dst = Path(temp.name) / 'update.zip'
             self.update_progress.emit(0, 0, "正在连接更新服务器…")
             ok, msg = updater.download(
-                url, dst,
+                info["update_url"], dst, info=info, cancel=self._cancel_download,
                 progress=lambda got, total: self.update_progress.emit(
                     int(got), int(total), ""),
                 status=lambda s: self.update_progress.emit(0, 0, s))
             if ok:
                 self.update_progress.emit(0, 0, "下载完成，正在解压并替换程序…")
-                ok, msg = updater.install_update(dst)
+                ok, msg = updater.install_update(dst, info)
+            temp.cleanup()
         except Exception as e:
             ok, msg = False, str(e)
         self.update_done.emit(ok, msg)
@@ -2310,11 +2168,10 @@ class MainWindow(QMainWindow):
                 pass
             self._update_dlg = None
         if ok:
-            DarkMsg.info(self, "更新已就绪",
-                         "新版本已经下载好，程序会自己关掉再打开。\n\n"
-                         "要是没自动起来，双击一次程序就行。")
             self.close()
         else:
+            if msg == "已取消":
+                return
             DarkMsg.info(self, "更新失败",
                          "自动更新没成功：\n\n%s\n\n"
                          "接下来打开 Releases 页面，手动下 update 包换掉 exe 也行。" % msg)
@@ -2422,6 +2279,7 @@ class MainWindow(QMainWindow):
     def _copy_log(self):
         QApplication.clipboard().setText(self.txt_log.toPlainText())
         self.statusBar().showMessage("日志已复制", 3000)
+        self._toast("已复制", "全部日志已复制到剪贴板")
 
     def _collect_cfg(self):
         key, w_, h_, maximized = self._preset()
@@ -2511,6 +2369,7 @@ class MainWindow(QMainWindow):
             self.append_log(f">>> 登录账号已保存：{_m}（Windows 加密，只有这台电脑能解开）")
             if not quiet:
                 self.statusBar().showMessage("账号已保存", 3000)
+                self._toast("已保存", "登录账号已保存")
         else:
             self.append_log(">>> 邮箱记住了，但还没填密码——自动登录必须要密码")
             if not quiet:
@@ -2526,6 +2385,7 @@ class MainWindow(QMainWindow):
             self.save_account(quiet=True)
         self._refresh_run_cfg()
         self.statusBar().showMessage("设置已保存", 3000)
+        self._toast("已保存", "设置已保存")
 
     def _check_profile_mismatch(self):
         """启动时看一眼当前浏览器的用户目录有没有游戏登录记录；
@@ -2583,6 +2443,17 @@ class MainWindow(QMainWindow):
             return
         key, w_, h_, maximized = self._preset()
         profile = profile_for(_browser)
+        # 同一个用户目录已有浏览器进程、但它没开调试端口时，再启动一次只会把网址
+        # 交给旧进程（Edge 留后台的进程就会这样），游戏开得起来、工具箱却一直连不上。
+        # 先把这种旧进程关掉，再用同一目录重新启动。
+        try:
+            stale = gamebot.close_stale_profile_browsers(profile, CDP_PORT)
+        except Exception:
+            stale = []
+        if stale:
+            self.append_log("!!! 发现旧的浏览器进程占着配置目录、但没开调试端口，已先关掉："
+                            + "、".join("%s(PID %d)" % (n, p) for p, n in stale))
+            time.sleep(0.3)
         clean_session_restore(profile)   # 别让旧 profile 的会话恢复出多余标签页
         # 启动参数只有 gamebot.chrome_args 一份，避免两边不一致
         args = chrome_args(

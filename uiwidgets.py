@@ -18,6 +18,51 @@ from PySide6.QtWidgets import (
     QListWidgetItem, QPushButton, QSpinBox, QVBoxLayout, QWidget,
 )
 
+# 通用外观交给 PySide6-Fluent-Widgets；PlanChip / ChipSpinBox / CheckList / Banner
+# 这些带专门交互或自绘的控件仍保留原实现，由 app.py 里的 QSS 统一配色。
+from qfluentwidgets import (CardWidget, ComboBox as FluentComboBox,
+                            DoubleSpinBox as FluentDoubleSpinBox,
+                            SpinBox as FluentSpinBox, SwitchButton)
+
+
+class DataComboBox(FluentComboBox):
+    """Fluent 下拉框的 addItem 第二项是图标，老代码习惯第二项传 userData。
+
+    这里把参数顺序改回 Qt 的老习惯 addItem(显示文字, 数据)，其余 findData /
+    currentData / itemData / setItemText 都由 FluentComboBox 自己提供。
+    """
+
+    def addItem(self, text, userData=None, icon=None):
+        super().addItem(text, icon=icon, userData=userData)
+
+
+class _SpinEditLayoutFix:
+    """qfluentwidgets 1.11.3 的 SpinBox 在 PySide6 6.12 上内部输入框会被布局挤成 1px 宽，
+    数字看不见。这里在每次尺寸变化后把输入区摆回左侧、给右边两个步进按钮让位。"""
+
+    def _fix_spin_edit(self):
+        le = self.lineEdit()
+        if le is None:
+            return
+        right = 4 + self.upButton.width() + 5 + self.downButton.width() + 4
+        le.setGeometry(10, 1, max(12, self.width() - right - 10), self.height() - 2)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._fix_spin_edit()
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        self._fix_spin_edit()
+
+
+class SpinBox(_SpinEditLayoutFix, FluentSpinBox):
+    pass
+
+
+class DoubleSpinBox(_SpinEditLayoutFix, FluentDoubleSpinBox):
+    pass
+
 import config
 import paths
 
@@ -91,40 +136,19 @@ class ConnProbe(QThread):
             self.sig_result.emit(False)
 
 
-class ToggleSwitch(QWidget):
+class ToggleSwitch(SwitchButton):
+    """兼容原有 .toggled 信号的 Fluent 开关。"""
+
     toggled = Signal(bool)
 
     def __init__(self, checked=False, parent=None):
         super().__init__(parent)
-        self._on = bool(checked)
-        self.setFixedSize(46, 26)
-        self.setCursor(Qt.PointingHandCursor)
-
-    def isChecked(self):
-        return self._on
-
-    def setChecked(self, v):
-        if self._on != bool(v):
-            self._on = bool(v)
-            self.update()
-
-    def mousePressEvent(self, e):
-        self._on = not self._on
-        self.update()
-        self.toggled.emit(self._on)
-
-    def paintEvent(self, e):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        r = self.rect().adjusted(1, 1, -1, -1)
-        radius = r.height() / 2
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor("#4d7cff") if self._on else QColor("#3a3d44"))
-        p.drawRoundedRect(r, radius, radius)
-        d = r.height() - 6
-        x = r.right() - d - 3 if self._on else r.left() + 3
-        p.setBrush(QColor("#ffffff"))
-        p.drawEllipse(QRectF(x, r.top() + 3, d, d))
+        # 原界面开关只有滑块不带 On/Off 文字
+        self.setOnText("")
+        self.setOffText("")
+        self.setChecked(bool(checked))
+        self.setText("")
+        self.checkedChanged.connect(self.toggled.emit)
 
 
 class CheckList(QListWidget):
@@ -283,17 +307,19 @@ class PlanChip(QFrame):
         super().mouseReleaseEvent(e)
 
 
-class Card(QFrame):
+class Card(CardWidget):
+    """Fluent 卡片，保留原工具箱「左图标 + 标题/副标题 + 右侧控件」的排法。"""
+
     clicked = Signal()
 
     def __init__(self, icon_name: str, title: str, subtitle: str = "",
                  parent=None, clickable: bool = False):
         super().__init__(parent)
-        self.setObjectName("Card")
+        self.setBorderRadius(10)
         self._clickable = clickable
+        self.setClickEnabled(bool(clickable))
         if clickable:
             self.setCursor(Qt.PointingHandCursor)
-            self.setProperty("clickable", True)
 
         lay = QHBoxLayout(self)
         lay.setContentsMargins(16, 14, 16, 14)
@@ -321,22 +347,23 @@ class Card(QFrame):
         self.right.setSpacing(8)
         lay.addLayout(self.right)
 
-    def mousePressEvent(self, e):
-        if self._clickable:
+    def mouseReleaseEvent(self, e):
+        # CardWidget 自带的 clicked 信号和外层同名信号会重复触发，这里自己发一次
+        if self._clickable and self.rect().contains(e.position().toPoint()):
             self.clicked.emit()
-        super().mousePressEvent(e)
+        QFrame.mouseReleaseEvent(self, e)
 
     def add_right(self, w):
         self.right.addWidget(w)
         return w
 
 
-class Accordion(QFrame):
-    """可点击展开/收起的卡片"""
+class Accordion(CardWidget):
+    """可点击展开/收起的 Fluent 卡片，内容区仍可塞任意布局。"""
 
     def __init__(self, icon_name: str, title: str, parent=None):
         super().__init__(parent)
-        self.setObjectName("Card")
+        self.setBorderRadius(10)
         self._open = False
 
         outer = QVBoxLayout(self)
@@ -457,5 +484,4 @@ class Banner(QFrame):
             p.setPen(QColor("#e8ecf5"))
             p.drawText(QRectF(29, ty + 22, r.width() - 60, 30),
                        Qt.AlignLeft | Qt.AlignTop, self._sub)
-
 

@@ -297,11 +297,8 @@ class BotWorker(QThread):
         entry = "weekday" if entry == "weekday" else entry
         chapter = cfg.get("chapter") or {}
         stages = cfg.get("stages") or []
-        # 曜日任務每天换关卡，开刷时顺手把今天这份记进历史（读列表那次也会记，这里兜个底）
-        if entry == "weekday" and stages:
-            rec = weekdaylog.record(stages)
-            if rec:
-                log("曜日留档：" + weekdaylog.describe(rec))
+        # 曜日留档要记「游戏里今天实际有哪几关」，得等连上游戏、真的进了曜日列表再记，
+        # 不能拿这里 config 里勾好的 stages 顶替（那可能只是全天的一小部分）。
         # 一条龙先不开放（界面上只有「普通」）。这里再兜一道：老配置里存着 oneclick 的，
         # 也照样按普通模式走。以后要恢复，把下面这行删掉就行，启动浏览器那套逻辑都还在。
         mode = "attach"
@@ -406,16 +403,33 @@ class BotWorker(QThread):
             ctitle = chapter.get("title", "")
             csub = chapter.get("sub", "")
             if entry == "weekday":
-                g.open_weekday(stop_check=self._stopped)
+                if not g.open_weekday(stop_check=self._stopped):
+                    self.sig_done.emit(
+                        "没能进入曜日任務列表。\n"
+                        "请确认游戏里那个曜日任務图标是亮的（已解锁）。", 0)
+                    return
+                # 留档记全天实际名单，不是只勾了要刷的那几关。
+                # 以前直接拿 config 的 stages 去记，勾 4 关就只留 4 关。
+                cards = []
+                if not self._stopped():
+                    try:
+                        cards = g.weekday_cards()
+                    except Exception:
+                        cards = []
+                if cards:
+                    try:
+                        rec = weekdaylog.record(
+                            [{"title": c["title"], "sub": c.get("sub", "")}
+                             for c in cards])
+                        if rec:
+                            log("曜日留档：" + weekdaylog.describe(rec))
+                    except Exception:
+                        pass
                 # 列表如果是池子填的（source=pool），先跟游戏里的实际名单核一遍：
                 # 池子的名字可能被汉化改写、顺序也可能不一样，直接照着点容易点错关。
                 wsrc = ((cfg.get("entries") or {}).get("weekday") or {}).get("source")
                 if wsrc == "pool" and not self._stopped():
                     status("核对曜日名单…")
-                    try:
-                        cards = g.weekday_cards()
-                    except Exception:
-                        cards = []
                     if cards:
                         # 只把勾过的关卡换成游戏里的实际条目（名字 + 卡片位置 idx），
                         # 别把游戏里的全部关卡塞进计划——那会把「只勾 1 关」变成「全刷一遍」。
@@ -440,12 +454,10 @@ class BotWorker(QThread):
                         stages = new_stages
                         if miss:
                             log("这几关游戏里没对上，照原样点：" + "、".join(miss))
-                        log("已按游戏里的实际名单核对：%d 关" % len(stages))
-                        try:
-                            weekdaylog.record([{"title": s["title"], "sub": s["sub"]}
-                                               for s in stages])
-                        except Exception:
-                            pass
+                            log("已按游戏里的实际名单核对计划：%d 关（%d 关没对上）"
+                                % (len(stages), len(miss)))
+                        else:
+                            log("已按游戏里的实际名单核对计划：%d 关都在" % len(stages))
                     else:
                         log("游戏里没读到曜日名单，先用池子的 %d 关" % len(stages))
             else:
