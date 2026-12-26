@@ -192,13 +192,18 @@ def download(url, dst, timeout=60, progress=None, status=None, info=None, cancel
                        else "直连失败，正在尝试备用下载源 %d/%d…" % (idx, len(urls) - 1))
             except Exception:
                 pass
+        if cancel and cancel.is_set():
+            return False, '已取消'
+        tmp = None
         try:
             import requests
             with requests.get(u, stream=True, timeout=(6, 30)) as r:
                 if r.status_code != 200:
                     last = "HTTP %s" % r.status_code
                     continue
-                tmp = dst.with_name(dst.name + ".part")
+                import tempfile
+                with tempfile.NamedTemporaryFile(dir=dst.parent, suffix=".part", delete=False) as part:
+                    tmp = Path(part.name)
                 total = 0
                 try:
                     total = int(r.headers.get("content-length") or 0)
@@ -220,6 +225,8 @@ def download(url, dst, timeout=60, progress=None, status=None, info=None, cancel
                                     progress(got, total)
                                 except Exception:
                                     pass
+                if cancel and cancel.is_set():
+                    return False, '已取消'
                 size = tmp.stat().st_size
                 if (total and size != total) or (digest and digest != 'sha256:' + checksum.hexdigest()):
                     last = '更新包校验失败'
@@ -228,10 +235,18 @@ def download(url, dst, timeout=60, progress=None, status=None, info=None, cancel
                     tmp.unlink(missing_ok=True)
                     last = "下载内容太小（%d 字节）" % size
                     continue
+                if cancel and cancel.is_set():
+                    return False, '已取消'
                 tmp.replace(dst)
                 return True, ""
         except Exception as e:
             last = str(e)
+        finally:
+            if tmp is not None:
+                try:
+                    tmp.unlink(missing_ok=True)
+                except OSError:
+                    pass
     return False, last or "下载失败"
 
 

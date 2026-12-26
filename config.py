@@ -7,6 +7,9 @@
 只搬一次，搬完把旧键删掉。
 """
 import json
+import tempfile
+from pathlib import Path
+from copy import deepcopy
 
 import paths
 
@@ -51,23 +54,26 @@ DEFAULTS = {
 
 def load() -> dict:
     DATA.mkdir(exist_ok=True)
-    cfg = dict(DEFAULTS)
+    cfg = deepcopy(DEFAULTS)
     saved = {}
     try:
         if CFG_FILE.exists():
             saved = json.loads(CFG_FILE.read_text(encoding="utf-8"))
             if isinstance(saved, dict):
                 cfg.update(saved)
+            else:
+                return cfg
     except Exception:
-        saved = {}
+        return cfg
     # 老配置没有 config_version，或还留着 stage_type 这些扁平键 → 搬一次并存回去
-    if (not saved.get("config_version")) or ("stage_type" in cfg):
+    if saved and ((not saved.get("config_version")) or ("stage_type" in cfg)):
         cfg = _migrate(cfg)
-        save(cfg)
     # 浏览器设置是后来加的：老配置里没有这一项，就保持原来「Chrome 优先」的习惯，
     # 别让升级一下就把人的登录目录换掉；全新配置才用 DEFAULTS 里的 Edge。
     if saved and ("browser" not in saved):
         cfg["browser"] = "chrome"
+    if "gpu" in saved and "gpu_mode" not in saved:
+        cfg["gpu_mode"] = "force" if saved["gpu"] else "swiftshader"
     if saved and saved.get("config_version") != CONFIG_VERSION:
         cfg["config_version"] = CONFIG_VERSION
         save(cfg)
@@ -75,12 +81,20 @@ def load() -> dict:
 
 
 def save(cfg: dict) -> None:
-    DATA.mkdir(exist_ok=True)
+    tmp = None
     try:
-        CFG_FILE.write_text(
-            json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+        DATA.mkdir(exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=CFG_FILE.parent, mode="w", encoding="utf-8",
+                                         suffix=".tmp", delete=False) as out:
+            tmp = Path(out.name)
+            json.dump(cfg, out, ensure_ascii=False, indent=2)
+        tmp.replace(CFG_FILE)
     except Exception:
-        pass
+        if tmp is not None:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 # ---------- 入口缓存 ----------
@@ -130,6 +144,15 @@ def _migrate(cfg: dict) -> dict:
     old_type = cfg.get("stage_type", "junreki")
     title = cfg.get("stage_title", "")
     sub = cfg.get("stage_sub", "")
+    # 两类旧缓存分别迁移，避免切换入口后丢失另一类关卡。
+    wk = entries.setdefault("weekday", {})
+    if not wk.get("stages") and cfg.get("weekday_stages"):
+        wk["stages"] = cfg["weekday_stages"]
+    if not wk.get("day") and cfg.get("weekday_day"):
+        wk["day"] = cfg["weekday_day"]
+    jk = entries.setdefault("junreki", {})
+    if not jk.get("stage_lists") and cfg.get("junreki_stages"):
+        jk["stage_lists"] = {ckey({"title": "", "sub": ""}): cfg["junreki_stages"]}
 
     if old_type == "weekday":
         wk = entries.setdefault("weekday", {})
